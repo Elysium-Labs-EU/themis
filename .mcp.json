@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "codegraph": {
+      "type": "stdio",
+      "command": ".cache/codegraph/node_modules/.bin/codegraph",
+      "args": ["serve", "--mcp"],
+      "env": { "DO_NOT_TRACK": "1" }
+    }
+  }
+}

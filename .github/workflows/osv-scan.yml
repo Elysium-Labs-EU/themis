@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=https://json.schemastore.org/github-workflow.json
 name: OSV Scan
 
 # Vulnerability status only changes when dependencies change or when new CVEs are

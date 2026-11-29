@@ -1,0 +1,95 @@
+# yaml-language-server: $schema=https://taskfile.dev/schema.json
+version: '3'
+
+# codegraph (https://github.com/colbymchenry/codegraph, MIT) is installed per
+# worktree under .cache/codegraph instead of `npm -g`, so every task here stays
+# inside the repository and runs under the agent sandbox's write rules. The
+# index lives in .codegraph/ and is never committed.
+
+vars:
+  CODEGRAPH_VERSION: 1.6.5
+  CODEGRAPH_PREFIX: '{{.ROOT_DIR}}/.cache/codegraph'
+  CODEGRAPH: '{{.CODEGRAPH_PREFIX}}/node_modules/.bin/codegraph'
+
+env:
+  # Telemetry is on by default upstream; DO_NOT_TRACK overrides any saved choice.
+  DO_NOT_TRACK: '1'
+
+tasks:
+  install:
+    desc: Install the pinned codegraph CLI into .cache/codegraph
+    status:
+      - test "$({{.CODEGRAPH}} --version 2>/dev/null)" = "{{.CODEGRAPH_VERSION}}"
+    cmds:
+      # npm's own cache defaults to ~/.npm, outside the worktree.
+      - npm install --no-save --no-fund --no-audit --cache "{{.ROOT_DIR}}/.cache/npm" --prefix "{{.CODEGRAPH_PREFIX}}" "@colbymchenry/codegraph@{{.CODEGRAPH_VERSION}}"
+
+  init:
+    desc: Create and build the local codegraph index (kept out of git)
+    deps: [install]
+    dir: '{{.ROOT_DIR}}'
+    status:
+      - test -f .codegraph/codegraph.db
+    cmds:
+      - '{{.CODEGRAPH}} init --local-only --yes .'
+
+  sync:
+    desc: Update the index incrementally after code changes
+    deps: [init]
+    dir: '{{.ROOT_DIR}}'
+    cmds:
+      - '{{.CODEGRAPH}} sync .'
+
+  rebuild:
+    desc: Rebuild the index from scratch (after a codegraph upgrade or corruption)
+    deps: [install]
+    dir: '{{.ROOT_DIR}}'
+    cmds:
+      - '{{.CODEGRAPH}} index .'
+
+  status:
+    desc: Show index statistics and whether the index is up to date
+    deps: [init]
+    dir: '{{.ROOT_DIR}}'
+    cmds:
+      - '{{.CODEGRAPH}} status .'
+
+  impact:
+    desc: 'Blast radius of a symbol: task codegraph:impact S=symbol [FILE=path]'
+    deps: [sync]
+    dir: '{{.ROOT_DIR}}'
+    requires:
+      vars: [S]
+    cmds:
+      - '{{.CODEGRAPH}} impact "{{.S}}" --depth 3 {{if .FILE}}--file "{{.FILE}}"{{end}}'
+
+  callers:
+    desc: 'What calls a symbol: task codegraph:callers S=symbol'
+    deps: [sync]
+    dir: '{{.ROOT_DIR}}'
+    requires:
+      vars: [S]
+    cmds:
+      - '{{.CODEGRAPH}} callers "{{.S}}"'
+
+  check:
+    desc: Pre-commit change analysis - sync, list changed files, show affected tests
+    deps: [sync]
+    dir: '{{.ROOT_DIR}}'
+    cmds:
+      - cmd: |
+          CHANGED=$(git diff --name-only HEAD; git ls-files --others --exclude-standard)
+          echo "=== Changed files ==="
+          echo "$CHANGED"
+          echo ""
+          echo "=== Affected test files ==="
+          echo "$CHANGED" | {{.CODEGRAPH}} affected --stdin --quiet
+
+  upgrade:
+    desc: Upgrade codegraph to the latest release, then rebuild the index
+    deps: [install]
+    dir: '{{.ROOT_DIR}}'
+    cmds:
+      - '{{.CODEGRAPH}} upgrade'
+      - task: rebuild
+      - cmd: echo "Now at $({{.CODEGRAPH}} --version). Set CODEGRAPH_VERSION in taskfiles/codegraph.yml to this version, or the next install task downgrades it."

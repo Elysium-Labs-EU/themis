@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=https://json.schemastore.org/dependabot-2.0.json
 # Dependabot only opens PRs here — it never merges anything. No auto-merge
 # workflow exists in .github/, and none should be added without a deliberate
 # decision: every version bump gets a human review before it lands.

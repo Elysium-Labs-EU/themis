@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=https://taskfile.dev/schema.json
+version: '3'
+
+# Build, test and lint stay in the Makefile (CI runs `make ci`). This Taskfile
+# only hosts developer tooling that is not part of the CI gate.
+
+includes:
+  codegraph:
+    taskfile: ./taskfiles/codegraph.yml
+
+tasks:
+  default:
+    desc: List all available tasks
+    cmds:
+      - task --list
+    silent: true
