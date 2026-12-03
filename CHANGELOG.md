@@ -2,6 +2,40 @@
 
 All notable changes to themis are documented here.
 
+## [0.0.5] - 2026-12-03
+
+### CI/CD
+- Add tag-guard to block re-tagging an already-released version (#143) ([`4824104`](https://github.com/Elysium-Labs-EU/themis/commit/48241043d9a5df302e620f6eef04ebefb728ddf2))
+
+
+### Documentation
+- Add ADR authoring skill (#140) ([`1fae1ff`](https://github.com/Elysium-Labs-EU/themis/commit/1fae1ff0035138f4ccfdb76a35f74db426397cf0))
+
+
+### Maintenance
+- Move the toolchain pin to Go 1.26.6 (#133) ([`bff5d93`](https://github.com/Elysium-Labs-EU/themis/commit/bff5d93d12350460eccc7a3656f3e89bd7d04473))
+- Bump crate-ci/typos from 1.48.0 to 1.49.0 (#128) ([`349a7e9`](https://github.com/Elysium-Labs-EU/themis/commit/349a7e91bf187cde54e592bd2e33ad028c33a2a4))
+- Bring the ignore list up to the level of the sibling repos (#131) ([`09773f5`](https://github.com/Elysium-Labs-EU/themis/commit/09773f5b4447ab369ccbd51bb6cd4e5cf44f95ec))
+- Bump golang.org/x/mod in the go-dependencies group (#135) ([`b26ae10`](https://github.com/Elysium-Labs-EU/themis/commit/b26ae106948285091b80e8400790d8efeb608c76))
+- Pin golangci-lint to v2.12.2 via single version file (#136) ([`9cebcc9`](https://github.com/Elysium-Labs-EU/themis/commit/9cebcc9d66a23d5b51661ab6076c8416c33b2d8c))
+- Track argus and claude project config (#142) ([`fd785e0`](https://github.com/Elysium-Labs-EU/themis/commit/fd785e0d5a985d94ba1dea86f857670477076cd0))
+- Ban arrow notation in markdown prose (#146) ([`51b3d3b`](https://github.com/Elysium-Labs-EU/themis/commit/51b3d3bdc2fa38d2c878e2a542c4f01340f46654))
+- Bump crate-ci/typos from 1.49.0 to 1.50.0 (#144) ([`0caffde`](https://github.com/Elysium-Labs-EU/themis/commit/0caffdec64be1e9a4231165ce3c3397ce67c1dcb))
+- Bump go directive to 1.27.0 (#138) ([`ac8278c`](https://github.com/Elysium-Labs-EU/themis/commit/ac8278cbcd8e40d0f2efe9c8aad904e0b9adcb33))
+- Bump softprops/action-gh-release from 3.0.2 to 3.0.3 (#147) ([`574b7ef`](https://github.com/Elysium-Labs-EU/themis/commit/574b7ef32e0c45cc5449e3fca0b4da638baede54))
+- Bump crate-ci/typos from 1.50.0 to 1.50.1 (#148) ([`e7f9057`](https://github.com/Elysium-Labs-EU/themis/commit/e7f90574119d259d63df2333a10022d4ff988485))
+- Bump golang.org/x/mod in the go-dependencies group (#149) ([`75f7454`](https://github.com/Elysium-Labs-EU/themis/commit/75f7454c9fe82291bf89aff9ba2fa48998adc55d))
+- Bump go directive to 1.27.4 (#166) ([`30265f4`](https://github.com/Elysium-Labs-EU/themis/commit/30265f4044714549a8cf14ad97b237ec712a0b47))
+- Bump actions/upload-artifact from 7.0.1 to 7.0.2 (#154) ([`5930ee0`](https://github.com/Elysium-Labs-EU/themis/commit/5930ee05b9936e22a44451679f05db0a24432b46))
+- Bump golang.org/x/mod (#155) ([`1ca46d9`](https://github.com/Elysium-Labs-EU/themis/commit/1ca46d9bc65206c87a05bf0be863cc678b9d9ae4))
+- Bump actions/download-artifact from 8.0.1 to 8.0.2 (#157) ([`7e8b2db`](https://github.com/Elysium-Labs-EU/themis/commit/7e8b2dbe448e9dc9f485a05de8c9baa90e104229))
+- Bump softprops/action-gh-release from 3.0.3 to 3.0.4 (#160) ([`d86de24`](https://github.com/Elysium-Labs-EU/themis/commit/d86de247938565422d8de33d8833ed03b87f9c1d))
+- Bump SonarSource/sonarqube-scan-action from 8.2.1 to 8.5.1 (#162) ([`930d4d1`](https://github.com/Elysium-Labs-EU/themis/commit/930d4d1975d7e5b58352a815f03f6c278ff331c1))
+- Bump crate-ci/typos from 1.50.1 to 1.52.2 (#163) ([`6fb77aa`](https://github.com/Elysium-Labs-EU/themis/commit/6fb77aa03a8edca560f07472b79657b2b8be9e0e))
+- Bump actions/setup-go from 7.0.0 to 7.1.0 (#164) ([`615ffc1`](https://github.com/Elysium-Labs-EU/themis/commit/615ffc195cbd76ca66e36757936b426507a95d7d))
+- Set up codegraph (#167) ([`64da74b`](https://github.com/Elysium-Labs-EU/themis/commit/64da74b51fc3e908037b871bf8f60be831c74431))
+- Replace Makefile with Taskfile (#169) ([`bde6e7d`](https://github.com/Elysium-Labs-EU/themis/commit/bde6e7de64dd8699d4b40c627cbfde4cdb99e690))
+
 ## [0.0.4] - 2026-08-13
 
 ### Bug Fixes
