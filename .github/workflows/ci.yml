@@ -1,8 +1,8 @@
 # yaml-language-server: $schema=https://json.schemastore.org/github-workflow.json
 name: CI
 
-# The ci job calls `make ci` directly rather than re-declaring each check in
-# YAML: the Makefile is the single source of truth for what "passing" means
+# The ci job calls `task ci` directly rather than re-declaring each check in
+# YAML: the Taskfile is the single source of truth for what "passing" means
 # (test, lint, ast-grep, nilaway, coverage floor, go-crap change-risk gate),
 # so this workflow can't silently drift from it -- previously this job only
 # ran a hand-copied subset (test + coverage), skipping lint, ast-grep, and
@@ -38,11 +38,18 @@ jobs:
         with:
           go-version-file: go.mod
 
+      # Pinned to the commit for v3.53.1 (not the floating tag) so SonarCloud's
+      # dependency-predictability check treats this like the SHA-pinned actions.
+      # go-task has no version file the way golangci-lint does: bump this
+      # deliberately, not implicitly via @latest.
+      - name: Install go-task
+        run: go install github.com/go-task/task/v3/cmd/task@a10322cd63f94d8bc8b48bb5c0e80eec10eda1e7 # v3.53.1
+
       - name: Install dev tools
-        run: make setup
+        run: task setup:setup
 
       - name: Run CI gate
-        run: make ci
+        run: task ci
 
   integration-test:
     name: Integration Test (root)
@@ -71,7 +78,7 @@ jobs:
       # THEMIS_INTEGRATION_MUTATE is intentionally UNSET, so the host-mutating
       # B1 fix apply/revert tests self-skip (they install packages + enable
       # services, which CI can't support). They run for real on OrbStack via
-      # `make test-integration-orb`. The B2 hermetic self-update test is fully
+      # `task orb:test-integration`. The B2 hermetic self-update test is fully
       # self-contained and runs here; B3 lynis runs or skips depending on the
       # install step above.
       - name: Run integration tests

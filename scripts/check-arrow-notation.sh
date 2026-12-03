@@ -48,6 +48,8 @@ done < <(find . -name '*.md' \
   -not -path './node_modules/*' \
   -not -path './.git/*' \
   -not -path './.claude/worktrees/*' \
+  -not -path './.cache/*' \
+  -not -path './.codegraph/*' \
   -not -path './CHANGELOG.md' \
   -print0)
 

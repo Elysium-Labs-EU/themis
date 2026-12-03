@@ -1,0 +1,40 @@
+# yaml-language-server: $schema=https://taskfile.dev/schema.json
+version: '3'
+
+# COVERAGE_THRESHOLD defaults to 49 at its use site. It is deliberately not a
+# Taskfile var: a var declared in the root and passed through the include would
+# shadow a value given on the command line. Override it per run:
+#   task test:coverage-check COVERAGE_THRESHOLD=60
+
+tasks:
+  test:
+    desc: Run tests
+    cmds:
+      - go test ./... -race -count=2
+
+  coverage-check:
+    desc: Fail if total coverage is below COVERAGE_THRESHOLD
+    # Shared by `ci` and `gates:crap`; run once per invocation, like a Make
+    # prerequisite.
+    run: once
+    cmds:
+      - cmd: go test -coverprofile=coverage.out ./... -covermode=atomic -count=1 2>&1 | grep -v "^?" || true
+        silent: true
+      - cmd: |
+          total=$(go tool cover -func=coverage.out | awk '/^total:/{gsub(/%/,""); print $3}')
+          echo "Total coverage: ${total}%"
+          awk -v total="${total}" -v threshold="{{default 49 .COVERAGE_THRESHOLD}}" \
+            'BEGIN { if (total+0 < threshold+0) { print "Coverage " total "% below threshold " threshold "%"; exit 1 } }'
+        silent: true
+
+  integration:
+    desc: 'Run //go:build integration tests on this host (fix/lynis cases self-skip unless root on Linux; on OrbStack use task orb:test-integration)'
+    cmds:
+      - echo "Running integration tests (host $(uname -s), uid $(id -u))..."
+      - echo "  Fix/lynis cases self-skip unless run as root on Linux - use 'task orb:test-integration'."
+      - go test ./... -tags integration -v -count=1
+
+  mod-verify:
+    desc: Verify module cache contents match go.sum
+    cmds:
+      - go mod verify

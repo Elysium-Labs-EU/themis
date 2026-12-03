@@ -17,7 +17,7 @@ import (
 //   - root (lynis audit system needs it, and ReportPath is root-owned)
 //   - lynis installed in one of binpath's trusted dirs (/usr/sbin, /sbin, ...)
 //
-// Run via: make test-integration
+// Run via: task test:integration
 //   or on OrbStack: orb run -m debian -u root bash -lc \
 //     "export PATH=/usr/local/go/bin:\$PATH; cd <repo> && go test ./internal/lynis/... -tags integration -v"
 //

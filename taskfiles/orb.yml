@@ -1,0 +1,46 @@
+# yaml-language-server: $schema=https://taskfile.dev/schema.json
+version: '3'
+
+# ORB_MACHINE, VERSION_PKG, LDFLAGS and BINARY_NAME come from the parent
+# Taskfile.yml via this include's `vars:` passthrough. Do not redeclare them
+# here (see taskfiles/setup.yml).
+
+tasks:
+  test-linux:
+    desc: Run tests on OrbStack Linux (mirrors CI, root env)
+    cmds:
+      - orb run -m {{.ORB_MACHINE}} bash -lc "export PATH=/usr/local/go/bin:\$PATH; cd {{.ROOT_DIR}} && go test ./... -race -count=2"
+
+  test-integration:
+    desc: 'Run the FULL integration suite (incl host-mutating fix tests) as root on OrbStack (install lynis first: task orb:lynis-install)'
+    cmds:
+      - orb run -m {{.ORB_MACHINE}} -u root bash -lc "export PATH=/usr/local/go/bin:\$PATH; export THEMIS_INTEGRATION_MUTATE=1; cd {{.ROOT_DIR}} && go test ./... -tags integration -v -count=1"
+
+  smoke-update:
+    desc: 'Manual: real dev->latest self-update on OrbStack from a /tmp copy (network; hits GitHub releases). Not run in CI.'
+    cmds:
+      - cmd: |
+          ssh orb "export PATH=\$PATH:/usr/local/go/bin && rm -rf /tmp/themis-src && cp -r {{.ROOT_DIR}} /tmp/themis-src && cd /tmp/themis-src && CC=clang go build -ldflags \"-X '{{.VERSION_PKG}}.Version=0.0.0-dev'\" -o /tmp/themis-smoke . && echo '--- before ---' && /tmp/themis-smoke system version && echo '--- update ---' && sudo /tmp/themis-smoke system update && echo '--- after ---' && /tmp/themis-smoke system version"
+
+  build:
+    desc: Build linux/arm64 binary on OrbStack (copies to /tmp to avoid FUSE issues)
+    cmds:
+      - cmd: |
+          ssh orb "export PATH=\$PATH:/usr/local/go/bin && rm -rf /tmp/themis-src && cp -r {{.ROOT_DIR}} /tmp/themis-src && cd /tmp/themis-src && CC=clang go build -o /tmp/themis . && echo built"
+
+  demo:
+    desc: Copy fresh binary to orb debian VM and run `themis check` as root (needs lynis installed on VM)
+    cmds:
+      - task: build
+      - ssh -t orb "sudo /tmp/themis check"
+
+  lynis-install:
+    desc: Install lynis on the orb debian VM (one-time setup)
+    cmds:
+      - ssh orb "sudo apt-get update && sudo apt-get install -y lynis"
+
+  shell:
+    desc: SSH into the orb debian VM
+    interactive: true
+    cmds:
+      - ssh orb

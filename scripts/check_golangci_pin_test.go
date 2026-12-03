@@ -30,13 +30,16 @@ func runGolangciPinScript(t *testing.T, root string) (string, error) {
 	return string(out), err
 }
 
-const pinnedMakefileSnippet = `GOLANGCI_LINT_VERSION := $(shell cat .golangci-lint-version)
+const pinnedTaskfileSnippet = `version: '3'
 
-lint: ## Run all linters
-	go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION) run --timeout=5m
+tasks:
+  lint:
+    cmds:
+      - go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@{{.GOLANGCI_LINT_VERSION}} run --timeout=5m
 
-fix: ## Fix go formatting
-	go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION) fmt
+  fix:
+    cmds:
+      - go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@{{.GOLANGCI_LINT_VERSION}} fmt
 `
 
 const pinnedLefthookSnippet = `pre-commit:
@@ -61,7 +64,7 @@ const pinnedWorkflowSnippet = `jobs:
 func writePinnedFixtureTree(t *testing.T, root string) {
 	t.Helper()
 	writeGolangciFixture(t, root, ".golangci-lint-version", "v2.12.2\n")
-	writeGolangciFixture(t, root, "Makefile", pinnedMakefileSnippet)
+	writeGolangciFixture(t, root, "taskfiles/lint.yml", pinnedTaskfileSnippet)
 	writeGolangciFixture(t, root, "lefthook.yml", pinnedLefthookSnippet)
 	writeGolangciFixture(t, root, ".github/workflows/release.yml", pinnedWorkflowSnippet)
 }
@@ -135,22 +138,27 @@ func TestCheckGolangciPinFailsOnHardcodedWorkflowVersion(t *testing.T) {
 	}
 }
 
-func TestCheckGolangciPinFailsOnBareMakefileInvocation(t *testing.T) {
+func TestCheckGolangciPinFailsOnBareTaskfileInvocation(t *testing.T) {
 	dir := t.TempDir()
 	writePinnedFixtureTree(t, dir)
-	writeGolangciFixture(t, dir, "Makefile", `lint: ## Run all linters
-	golangci-lint run --timeout=5m
+	writeGolangciFixture(t, dir, "taskfiles/lint.yml", `version: '3'
 
-fix: ## Fix go formatting
-	go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION) fmt
+tasks:
+  lint:
+    cmds:
+      - golangci-lint run --timeout=5m
+
+  fix:
+    cmds:
+      - go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@{{.GOLANGCI_LINT_VERSION}} fmt
 `)
 
 	out, err := runGolangciPinScript(t, dir)
 	if err == nil {
-		t.Fatalf("expected a bare golangci-lint invocation in the Makefile to fail, got success\noutput:\n%s", out)
+		t.Fatalf("expected a bare golangci-lint invocation in the Taskfile to fail, got success\noutput:\n%s", out)
 	}
 	if want := "invokes bare golangci-lint"; !strings.Contains(out, want) {
-		t.Errorf("expected output to explain the bare Makefile invocation (%q), got:\n%s", want, out)
+		t.Errorf("expected output to explain the bare Taskfile invocation (%q), got:\n%s", want, out)
 	}
 }
 

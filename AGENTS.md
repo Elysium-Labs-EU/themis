@@ -1,6 +1,6 @@
 # Themis
 
-Build, test and lint go through the `Makefile` (run `make help`). CI runs `make ci`. Developer tooling that is not part of the CI gate lives in the `Taskfile.yml` (run `task --list`).
+Build, test, lint and release go through the `Taskfile.yml` and `taskfiles/` (run `task --list`). Always use a task instead of raw `go` or tool commands. CI runs `task ci`.
 
 See [STYLE.md](./STYLE.md) for the Go style guide.
 
