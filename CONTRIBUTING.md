@@ -2,17 +2,17 @@
 
 ## Prerequisites
 
-Go 1.26.6 or later and `make` are required. Verify with `go version` and `make --version`.
+Go 1.26.6 or later and [Task](https://taskfile.dev/installation/) are required. Verify with `go version` and `task --version`.
 
 ## Setup
 
 ```bash
 git clone https://github.com/Elysium-Labs-EU/themis
 cd themis
-make setup
+task setup:setup
 ```
 
-`make setup` installs the development toolchain (golangci-lint, nilaway, go-crap). Run `make help` to see all available targets; always prefer a make target over raw `go` or tool commands.
+`task setup:setup` installs the development toolchain (golangci-lint, nilaway, go-crap). Run `task --list` to see all available tasks; always prefer a task over raw `go` or tool commands.
 
 ## Making Changes
 
@@ -25,12 +25,12 @@ Branch from `main` and name the branch after the change: `feat/osquery-source`, 
 ## Running Tests
 
 ```bash
-make ci
+task ci
 ```
 
-This runs the full test, lint, nilaway, coverage-check, CRAP gate, and signing-key-sync check. It must pass before opening a PR. If lint reports violations, `make fix` resolves most of them automatically; run `make ci` again after.
+This runs the full test, lint, nilaway, coverage-check, CRAP gate, and signing-key-sync check. It must pass before opening a PR. If lint reports violations, `task lint:fix` resolves most of them automatically; run `task ci` again after.
 
-Fixes mutate real host state (systemd, sysctl, package config), so unit tests alone don't exercise that path. If your change touches a fix, source, or the apply/rollback flow, also run `make test-integration-orb` on the OrbStack Debian VM (`make lynis-install-orb` once beforehand) — it runs as root and actually applies and rolls back changes. Don't rely on CI to catch a bad fix first.
+Fixes mutate real host state (systemd, sysctl, package config), so unit tests alone don't exercise that path. If your change touches a fix, source, or the apply/rollback flow, also run `task orb:test-integration` on the OrbStack Debian VM (`task orb:lynis-install` once beforehand) — it runs as root and actually applies and rolls back changes. Don't rely on CI to catch a bad fix first.
 
 ## Commit Format
 
@@ -51,4 +51,4 @@ Breaking changes go in the commit footer: `BREAKING CHANGE: <description>`.
 
 The PR description should explain *why* the change is needed, not just what it does. Link the issue it resolves with `Closes #N`.
 
-All CI checks must be green. A PR that breaks `make ci` will not be reviewed until it is fixed.
+All CI checks must be green. A PR that breaks `task ci` will not be reviewed until it is fixed.

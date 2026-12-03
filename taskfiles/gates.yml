@@ -1,0 +1,41 @@
+# yaml-language-server: $schema=https://taskfile.dev/schema.json
+version: '3'
+
+tasks:
+  crap:
+    desc: Fail only if a function THIS change modified exceeds the CRAP threshold (Change-Risk Analysis)
+    cmds:
+      - task: :test:coverage-check
+      - 'command -v go-crap >/dev/null 2>&1 || { echo "go-crap not found. Run: go install github.com/padiazg/go-crap@latest"; exit 1; }'
+      - bash scripts/go-crap-gate.sh .
+
+  crap-report:
+    desc: Print full whole-repo CRAP debt list (no gate; informational)
+    cmds:
+      - 'command -v go-crap >/dev/null 2>&1 || { echo "go-crap not found. Run: go install github.com/padiazg/go-crap@latest"; exit 1; }'
+      - go-crap scan .
+
+  check-signing-key-sync:
+    desc: Fail if install.sh and cmd/update.go embed different release signing public keys
+    cmds:
+      - bash scripts/check-signing-key-sync.sh
+
+  check-any-convention:
+    desc: Fail if any *.go file spells the empty interface as interface{} instead of any
+    cmds:
+      - bash scripts/check-any-convention.sh
+
+  check-file-size:
+    desc: Fail if the diff against origin/main adds an oversized or binary file (see CHECK_FILE_SIZE_BASE/_MAX)
+    cmds:
+      - bash scripts/check-file-size.sh
+
+  check-golangci-pin:
+    desc: Fail if any consumer drifts from the pinned golangci-lint version in .golangci-lint-version
+    cmds:
+      - bash scripts/check-golangci-pin.sh
+
+  check-arrow-notation:
+    desc: Fail if markdown prose uses arrow notation (ASCII, unicode, or HTML entity)
+    cmds:
+      - bash scripts/check-arrow-notation.sh

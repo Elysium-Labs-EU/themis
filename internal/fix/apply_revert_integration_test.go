@@ -21,7 +21,7 @@ import (
 //     systemd as PID 1 to enable/start services
 //   - working apt network to install the package under test
 //
-// Run via: make test-integration
+// Run via: task test:integration
 //   or on OrbStack: orb run -m debian -u root bash -lc \
 //     "export PATH=/usr/local/go/bin:\$PATH; cd <repo> && go test ./internal/fix/... -tags integration -v"
 //
@@ -60,13 +60,13 @@ func requireSystemd(t *testing.T) {
 
 // requireMutationOptIn gates the host-mutating apply/revert tests behind an
 // explicit opt-in. They apt-get install packages, enable services, and touch
-// ufw — fine on a throwaway OrbStack VM (make test-integration-orb sets the
+// ufw — fine on a throwaway OrbStack VM (task orb:test-integration sets the
 // env), but they must NOT run on the shared/networkless CI runner, where they
 // would fail rather than skip. Unset env => skip.
 func requireMutationOptIn(t *testing.T) {
 	t.Helper()
 	if os.Getenv("THEMIS_INTEGRATION_MUTATE") != "1" {
-		t.Skip("host-mutating; set THEMIS_INTEGRATION_MUTATE=1 (make test-integration-orb) to run")
+		t.Skip("host-mutating; set THEMIS_INTEGRATION_MUTATE=1 (task orb:test-integration) to run")
 	}
 }
 

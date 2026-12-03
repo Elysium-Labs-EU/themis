@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Fails if golangci-lint's pinned version ever drifts across its four
-# consumers (Makefile, lefthook.yml, release.yml, .golangci-lint-version
-# itself). All four are meant to resolve the same version from
+# consumers (taskfiles/lint.yml, lefthook.yml, release.yml,
+# .golangci-lint-version itself). All four are meant to resolve the same version from
 # .golangci-lint-version at invocation time rather than hardcoding a
 # string, so a bump stays a one-line change to that file.
 #
@@ -10,7 +10,7 @@ set -euo pipefail
 
 ROOT="${1:-.}"
 VERSION_FILE="$ROOT/.golangci-lint-version"
-MAKEFILE="$ROOT/Makefile"
+TASKFILE="$ROOT/taskfiles/lint.yml"
 LEFTHOOK="$ROOT/lefthook.yml"
 
 fail=0
@@ -26,17 +26,26 @@ if ! [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   fail=1
 fi
 
-if [ -f "$MAKEFILE" ]; then
-  if grep -qE '^[[:space:]]*golangci-lint[[:space:]]' "$MAKEFILE"; then
-    echo "check-golangci-pin: $MAKEFILE invokes bare golangci-lint instead of the pinned 'go run .../golangci-lint@\$(GOLANGCI_LINT_VERSION)' form" >&2
+if [ -f "$TASKFILE" ]; then
+  if grep -qE '^[[:space:]]*-[[:space:]]*golangci-lint[[:space:]]' "$TASKFILE"; then
+    echo "check-golangci-pin: $TASKFILE invokes bare golangci-lint instead of the pinned 'go run .../golangci-lint@{{.GOLANGCI_LINT_VERSION}}' form" >&2
     fail=1
   fi
-  if ! grep -q 'golangci-lint/v2/cmd/golangci-lint@\$(GOLANGCI_LINT_VERSION)' "$MAKEFILE"; then
-    echo "check-golangci-pin: $MAKEFILE has no pinned 'go run .../golangci-lint@\$(GOLANGCI_LINT_VERSION)' invocation" >&2
-    fail=1
-  fi
+  for task_name in lint fix; do
+    # Body of the task: every line after its "  name:" header up to the next
+    # task at the same indent. It must contain the pinned invocation.
+    recipe="$(awk -v t="^  ${task_name}:" '
+      $0 ~ t { in_task=1; next }
+      in_task && /^  [a-zA-Z_-]+:/ { in_task=0 }
+      in_task { print }
+    ' "$TASKFILE")"
+    if ! printf '%s\n' "$recipe" | grep -q 'golangci-lint/v2/cmd/golangci-lint@{{\.GOLANGCI_LINT_VERSION}}'; then
+      echo "check-golangci-pin: $TASKFILE has no pinned 'go run .../golangci-lint@{{.GOLANGCI_LINT_VERSION}}' invocation in its ${task_name}: task" >&2
+      fail=1
+    fi
+  done
 else
-  echo "check-golangci-pin: $MAKEFILE is missing" >&2
+  echo "check-golangci-pin: $TASKFILE is missing" >&2
   fail=1
 fi
 
@@ -67,4 +76,4 @@ if [ "$fail" -ne 0 ]; then
   exit 1
 fi
 
-echo "check-golangci-pin: golangci-lint pin is consistent at $version across Makefile, lefthook.yml, and workflows"
+echo "check-golangci-pin: golangci-lint pin is consistent at $version across taskfiles/lint.yml, lefthook.yml, and workflows"

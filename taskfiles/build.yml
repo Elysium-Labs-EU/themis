@@ -1,0 +1,13 @@
+# yaml-language-server: $schema=https://taskfile.dev/schema.json
+version: '3'
+
+# LDFLAGS, BINARY_NAME and GOBIN come from the parent Taskfile.yml via this
+# include's `vars:` passthrough. Do not redeclare them here (see
+# taskfiles/setup.yml).
+
+tasks:
+  build:
+    desc: Build binary
+    cmds:
+      - mkdir -p {{.GOBIN}}
+      - CGO_ENABLED=0 go build {{.LDFLAGS}} -o {{.GOBIN}}/{{.BINARY_NAME}} .

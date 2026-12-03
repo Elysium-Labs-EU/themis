@@ -37,5 +37,5 @@ CLAUDE.local.md
 .codegraph
 
 # golangci-lint cache, kept per worktree so sibling trees cannot serve each
-# other stale findings (see GOLANGCI_LINT_CACHE in the Makefile)
+# other stale findings (see GOLANGCI_LINT_CACHE in Taskfile.yml)
 .cache/

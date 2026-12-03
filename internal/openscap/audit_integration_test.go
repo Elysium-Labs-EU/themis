@@ -23,7 +23,7 @@ const ssgContentGlob = "/usr/share/xml/scap/ssg/content/ssg-debian*-ds.xml"
 //   - oscap installed in one of binpath's trusted dirs
 //   - scap-security-guide(-debian) content installed
 //
-// Run via: make test-integration
+// Run via: task test:integration
 //
 // Anything missing (non-Linux, non-root, no oscap, no SSG content) t.Skip's
 // rather than failing, so the same suite is safe to run on a laptop or a
