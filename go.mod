@@ -3,7 +3,7 @@ module github.com/Elysium-Labs-EU/themis
 go 1.27.4
 
 require (
-	github.com/charmbracelet/lipgloss v1.1.0
+	github.com/charmbracelet/lipgloss v1.1.1
 	github.com/mattn/go-isatty v0.0.24
 	github.com/spf13/cobra v1.10.2
 	golang.org/x/mod v0.43.0
