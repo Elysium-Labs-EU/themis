@@ -2,6 +2,24 @@
 
 All notable changes to themis are documented here.
 
+## [0.0.6] - 2026-12-22
+
+### Bug Fixes
+- Enqueue Dependabot PRs directly instead of using auto-merge (#182) ([`3d14eab`](https://github.com/Elysium-Labs-EU/themis/commit/3d14eabbcc881a7960dacb4b32ec951120ed7d29))
+
+
+### Maintenance
+- Bump softprops/action-gh-release from 3.0.4 to 3.0.5 (#171) ([`32ad710`](https://github.com/Elysium-Labs-EU/themis/commit/32ad710328fd2a7e6c52b83d0a8e619ecc5c8f3e))
+- Bump crate-ci/typos from 1.52.2 to 1.53.0 (#172) ([`b28aa80`](https://github.com/Elysium-Labs-EU/themis/commit/b28aa80b39f9658fc36532038cfb7d74ab2bc311))
+- Bump github.com/charmbracelet/lipgloss (#173) ([`21930a5`](https://github.com/Elysium-Labs-EU/themis/commit/21930a5bc516bdf4107a8a6171e1a51daadcf394))
+- Bump go directive to 1.27.5 (#178) ([`7e83723`](https://github.com/Elysium-Labs-EU/themis/commit/7e8372390099b617c6a0ad49636e531723d9cd32))
+- Bump SonarSource/sonarqube-scan-action from 8.5.1 to 9.0.0 (#175) ([`8ddda39`](https://github.com/Elysium-Labs-EU/themis/commit/8ddda3908038653c46e59e45c050621ae2cf639d))
+- Bump the go-dependencies group across 1 directory with 2 updates (#176) ([`2a29e27`](https://github.com/Elysium-Labs-EU/themis/commit/2a29e271cfe17a6dc88d6baedab7d7bf27b7e18f))
+- Bump softprops/action-gh-release from 3.0.5 to 3.0.6 (#177) ([`601f39a`](https://github.com/Elysium-Labs-EU/themis/commit/601f39a480d2235ddb73f9cd40cea1776fd74510))
+- Auto-merge Dependabot pull requests (#179) ([`5a8f35a`](https://github.com/Elysium-Labs-EU/themis/commit/5a8f35a180e575a88bdcff21da416447803dfdc0))
+- Bump golang.org/x/tools (#180) ([`73716ca`](https://github.com/Elysium-Labs-EU/themis/commit/73716ca7103161992339afd40b6d2f5728b09fcb))
+- Route changelog through a PR (#181) ([`1f39c03`](https://github.com/Elysium-Labs-EU/themis/commit/1f39c0321a2ae0c37fb1ea8e22f7f553ef7d31bb))
+
 ## [0.0.5] - 2026-12-03
 
 ### CI/CD
