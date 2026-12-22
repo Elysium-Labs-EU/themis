@@ -91,20 +91,24 @@ func unattendedOriginsDecision(out string) *audit.Finding {
 		return nil
 	}
 	return &audit.Finding{
-		TestID:      unattendedOriginsTestID,
-		Description: fmt.Sprintf("%d enabled apt source(s) are not in unattended-upgrades' allowed origins, so their updates are never applied automatically", len(flagged)),
-		Details:     describeSources(flagged),
-		Solution:    originsSolution(flagged),
-		Kind:        "suggestion",
-		Source:      "themis",
+		TestID: unattendedOriginsTestID,
+		Description: fmt.Sprintf("%d enabled apt source(s) are not in unattended-upgrades' allowed origins, so their updates are never applied automatically: %s",
+			len(flagged), originNames(flagged)),
+		Details:  describeSources(flagged),
+		Solution: originsSolution(flagged),
+		Kind:     "suggestion",
+		Source:   "themis",
 	}
 }
 
 // unattendedOriginsUnknown is the "could not assess" outcome.
 func unattendedOriginsUnknown(reason string) *audit.Finding {
 	return &audit.Finding{
-		TestID:      unattendedOriginsUnknownTestID,
-		Description: "could not check whether unattended-upgrades covers every enabled apt source",
+		TestID: unattendedOriginsUnknownTestID,
+		// The reason lives in Description, not only Details: checkreport
+		// does not carry Details through for audit findings, so a reason
+		// kept there would never reach the operator.
+		Description: "could not check whether unattended-upgrades covers every enabled apt source: " + reason,
 		Details:     reason,
 		Solution:    "run themis as root, then verify by hand with: unattended-upgrade --dry-run -d",
 		Kind:        "suggestion",
@@ -146,6 +150,48 @@ func stockExcluded(s aptSource) bool {
 		return true
 	}
 	return s.Origin == "Debian" && s.Label == "Debian" && strings.HasSuffix(s.Archive, "-updates")
+}
+
+// originNames lists the distinct origin names of sources for display in a
+// finding Description, which is printed straight to the operator's terminal.
+// Origin names come from third-party Release files, so each is reduced to
+// the safe character set (anything else shown as "?") and length-capped,
+// and the list is capped like the snippet. Pure — no I/O.
+func originNames(sources []aptSource) string {
+	seen := map[string]bool{}
+	var names []string
+	for _, s := range sources {
+		name := displaySafe(s.Origin)
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		names = append(names, name)
+	}
+	if len(names) > maxSnippetItems {
+		extra := len(names) - maxSnippetItems
+		names = append(names[:maxSnippetItems], fmt.Sprintf("+%d more", extra))
+	}
+	return strings.Join(names, ", ")
+}
+
+// displaySafe replaces every character outside the safe set with "?" and
+// caps the length, so a hostile origin name cannot inject terminal escape
+// sequences or flood the report. Pure — no I/O.
+func displaySafe(s string) string {
+	const maxLen = 64
+	mapped := strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9',
+			strings.ContainsRune(" ._:+/~-", r):
+			return r
+		}
+		return '?'
+	}, s)
+	if len(mapped) > maxLen {
+		return mapped[:maxLen] + "..."
+	}
+	return mapped
 }
 
 // describeSources renders sources as "origin/label (archive, site)". Pure — no I/O.
