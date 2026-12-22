@@ -30,16 +30,50 @@ tasks:
       - 'command -v git-cliff >/dev/null 2>&1 || { echo "git-cliff not found. Install: https://git-cliff.org/docs/installation"; exit 1; }'
       - git cliff --unreleased
 
-  release:
-    desc: 'Update changelog, tag and push a release: task release:release TAG=v1.2.0'
+  release-prepare:
+    desc: 'Open a PR that updates the changelog for a release: task release:release-prepare TAG=v1.2.0'
+    summary: |
+      Step 1 of 2. main is protected (PR, required checks, merge queue), so the
+      changelog commit goes through a PR. Merge it, then run release:release-tag.
     requires:
       vars: [TAG]
+    preconditions:
+      - sh: 'command -v git-cliff >/dev/null 2>&1 && command -v gh >/dev/null 2>&1'
+        msg: 'git-cliff and gh are required. git-cliff: https://git-cliff.org/docs/installation'
+      - sh: '[[ "{{.TAG}}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]'
+        msg: 'TAG must be a stable version like v1.2.0. Use release:pre-release for -rc tags.'
+      - sh: 'test -z "$(git status --porcelain)"'
+        msg: 'Working tree is not clean. Commit or stash first.'
     cmds:
-      - 'command -v git-cliff >/dev/null 2>&1 || { echo "git-cliff not found. Install: https://git-cliff.org/docs/installation"; exit 1; }'
+      - git fetch origin main
+      - git switch --no-track -c release/{{.TAG}} origin/main
       - git cliff --tag {{.TAG}} --output CHANGELOG.md
       - git add CHANGELOG.md
-      - 'git diff --cached --quiet CHANGELOG.md || git commit -m "chore: update changelog for {{.TAG}}"'
-      - git push origin HEAD
+      - 'git commit -m "chore: update changelog for {{.TAG}}"'
+      - git push -u origin release/{{.TAG}}
+      - 'gh pr create --base main --head release/{{.TAG}} --title "chore: update changelog for {{.TAG}}" --body "Changelog for {{.TAG}}. After this merges, run task release:release-tag TAG={{.TAG}}."'
+
+  release-tag:
+    desc: 'Tag and push a release from up-to-date main: task release:release-tag TAG=v1.2.0'
+    summary: |
+      Step 2 of 2. Run after the release:release-prepare PR has merged.
+      Pushing the tag starts the Release workflow.
+    requires:
+      vars: [TAG]
+    preconditions:
+      - sh: '[[ "{{.TAG}}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]'
+        msg: 'TAG must be a stable version like v1.2.0.'
+      - sh: 'test "$(git branch --show-current)" = main'
+        msg: 'Not on main. Run: git switch main'
+      - sh: 'test -z "$(git status --porcelain)"'
+        msg: 'Working tree is not clean.'
+      - sh: 'git fetch --quiet origin main && test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)"'
+        msg: 'Local main differs from origin/main. Run: git pull --ff-only'
+      - sh: 'grep -q "^## \\[{{.TAG | trimPrefix "v"}}\\]" CHANGELOG.md'
+        msg: 'CHANGELOG.md has no entry for {{.TAG}}. Merge the release:release-prepare PR first.'
+      - sh: 'test -z "$(git tag -l {{.TAG}})" && test -z "$(git ls-remote --tags origin {{.TAG}})"'
+        msg: 'Tag {{.TAG}} already exists.'
+    cmds:
       - git tag -a {{.TAG}} -m "Release {{.TAG}}"
       - git push origin {{.TAG}}
 
