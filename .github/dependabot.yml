@@ -1,5 +1,5 @@
 # yaml-language-server: $schema=https://json.schemastore.org/dependabot-2.0.json
-# Dependabot PRs merge automatically once the required checks pass, see
+# Dependabot PRs are queued for merge once the required checks pass, see
 # .github/workflows/dependabot-auto-merge.yml.
 version: 2
 updates:

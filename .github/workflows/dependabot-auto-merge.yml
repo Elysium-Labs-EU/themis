@@ -4,6 +4,12 @@ name: Dependabot Auto-merge
 # Queues every Dependabot PR, major bumps included. The required checks and the
 # merge queue are the only gate: nothing here waits for a human review.
 #
+# This waits for the required checks and then enqueues the PR itself. It does not
+# use `gh pr merge --auto`: GitHub's auto-merge never added PRs to this repo's
+# merge queue (#177 and #180 sat CLEAN with auto-merge on and no queue entry,
+# with both a personal token and GITHUB_TOKEN). Queueing a ready PR directly
+# works every time.
+#
 # AUTO_MERGE_TOKEN is an optional Dependabot secret. Without it the workflow
 # uses GITHUB_TOKEN, whose events may not start the merge_group checks. If
 # Dependabot PRs time out in the queue, add the secret.
@@ -14,17 +20,30 @@ on:
 
 permissions: {}
 
+concurrency:
+  group: dependabot-auto-merge-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
-  auto-merge:
-    name: Enable auto-merge
+  enqueue:
+    name: Enqueue Dependabot PR
     runs-on: ubuntu-latest
     if: github.event.pull_request.user.login == 'dependabot[bot]'
+    timeout-minutes: 30
     permissions:
+      checks: read
       contents: write
       pull-requests: write
+    env:
+      GH_TOKEN: ${{ secrets.AUTO_MERGE_TOKEN || github.token }}
+      PR_URL: ${{ github.event.pull_request.html_url }}
     steps:
-      - name: Enable auto-merge
-        run: gh pr merge --auto --squash "$PR_URL"
-        env:
-          GH_TOKEN: ${{ secrets.AUTO_MERGE_TOKEN || github.token }}
-          PR_URL: ${{ github.event.pull_request.html_url }}
+      - name: Wait for the required checks
+        # The required checks come from the CI workflow, which starts alongside
+        # this one. Give them time to register, or `gh pr checks` reports none.
+        run: |
+          sleep 60
+          gh pr checks "$PR_URL" --required --watch --fail-fast
+
+      - name: Add to the merge queue
+        run: gh pr merge --squash "$PR_URL"
