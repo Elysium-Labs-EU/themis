@@ -89,10 +89,13 @@ func (r Release) SignatureAsset() (Asset, bool) {
 // whenever every published release is currently a prerelease — it falls
 // back to listing all releases and picking one via pickLatestRelease.
 //
-// With includePre, this always lists all releases and picks via
-// pickLatestRelease, since GitHub's release list is ordered by creation
-// time, not version, and has been observed to return a release out of
-// order.
+// With includePre, this always lists all releases and picks the highest
+// semver tag among all of them, stable or prerelease, since GitHub's release
+// list is ordered by creation time, not version, and has been observed to
+// return a release out of order. A prerelease of an unreleased version
+// (v0.0.7-rc.1) outranks the previous stable (v0.0.6), while a stable
+// release outranks its own prereleases (v0.0.7 over v0.0.7-rc.1), matching
+// semver precedence.
 func fetchLatestRelease(ctx context.Context, includePre bool) (Release, error) {
 	if !includePre {
 		rel, notFound, err := fetchLatestStableRelease(ctx)
@@ -107,6 +110,16 @@ func fetchLatestRelease(ctx context.Context, includePre bool) (Release, error) {
 	releases, err := fetchReleaseList(ctx)
 	if err != nil {
 		return Release{}, err
+	}
+	if includePre {
+		// --pre wants the newest release whether or not it is a prerelease.
+		// pickLatestRelease prefers any stable release over a newer
+		// prerelease, which would make this flag a no-op.
+		best, ok := highestRelease(releases, true)
+		if !ok {
+			return Release{}, fmt.Errorf("no releases with a valid semver tag found")
+		}
+		return best, nil
 	}
 	return pickLatestRelease(releases)
 }
@@ -193,32 +206,35 @@ func fetchReleaseList(ctx context.Context) ([]Release, error) {
 // only if none of releases is stable — the highest prerelease tag. Releases
 // whose tag isn't valid semver are ignored. Pure — no I/O.
 func pickLatestRelease(releases []Release) (Release, error) {
-	var bestStable, bestPre Release
-	haveStable, havePre := false, false
+	if best, ok := highestRelease(releases, false); ok {
+		return best, nil
+	}
+	if best, ok := highestRelease(releases, true); ok {
+		return best, nil
+	}
+	return Release{}, fmt.Errorf("no releases with a valid semver tag found")
+}
 
+// highestRelease returns the release with the highest valid semver tag, and
+// false when there is none. Releases flagged prerelease are only considered
+// when includePre is set; tags that aren't valid semver are ignored. Pure —
+// no I/O.
+func highestRelease(releases []Release, includePre bool) (Release, bool) {
+	var best Release
+	found := false
 	for _, r := range releases {
+		if r.Prerelease && !includePre {
+			continue
+		}
 		tag := normalizeSemver(r.TagName)
 		if !semver.IsValid(tag) {
 			continue
 		}
-		if r.Prerelease {
-			if !havePre || semver.Compare(tag, normalizeSemver(bestPre.TagName)) > 0 {
-				bestPre, havePre = r, true
-			}
-			continue
-		}
-		if !haveStable || semver.Compare(tag, normalizeSemver(bestStable.TagName)) > 0 {
-			bestStable, haveStable = r, true
+		if !found || semver.Compare(tag, normalizeSemver(best.TagName)) > 0 {
+			best, found = r, true
 		}
 	}
-
-	if haveStable {
-		return bestStable, nil
-	}
-	if havePre {
-		return bestPre, nil
-	}
-	return Release{}, fmt.Errorf("no releases with a valid semver tag found")
+	return best, found
 }
 
 // releaseSigningPublicKeyPEM is the ECDSA P-256 public key (SubjectPublicKeyInfo,

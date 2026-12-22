@@ -125,16 +125,17 @@ func TestFetchLatestReleaseIncludePreOutOfOrder(t *testing.T) {
 	}
 }
 
-// TestFetchLatestReleaseIncludePrePrefersStableOverNewerPrerelease confirms
-// --pre still prefers a stable release over a semver-newer prerelease, per
-// the fix direction in themis#27: only fall back to the highest prerelease
-// tag when no stable release exists.
-func TestFetchLatestReleaseIncludePrePrefersStableOverNewerPrerelease(t *testing.T) {
+// TestFetchLatestReleaseIncludePrePicksNewerPrerelease guards --pre actually
+// including prereleases: v1.1.0-rc.1 is semver-newer than the stable v1.0.0,
+// so --pre must offer it. Previously --pre went through the stable-first
+// picker and could never select a prerelease while any stable release
+// existed, which made the flag a no-op.
+func TestFetchLatestReleaseIncludePrePicksNewerPrerelease(t *testing.T) {
 	useHTTPTestServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`[
-			{"tag_name": "v1.1.0-rc.1", "prerelease": true, "assets": []},
-			{"tag_name": "v1.0.0", "prerelease": false, "assets": []}
+			{"tag_name": "v1.0.0", "prerelease": false, "assets": []},
+			{"tag_name": "v1.1.0-rc.1", "prerelease": true, "assets": []}
 		]`))
 	})
 
@@ -142,8 +143,88 @@ func TestFetchLatestReleaseIncludePrePrefersStableOverNewerPrerelease(t *testing
 	if err != nil {
 		t.Fatalf("fetchLatestRelease: %v", err)
 	}
+	if rel.TagName != "v1.1.0-rc.1" {
+		t.Errorf("TagName = %q, want the newer prerelease %q", rel.TagName, "v1.1.0-rc.1")
+	}
+}
+
+// TestFetchLatestReleaseWithoutPreStillPrefersStable confirms the plain path
+// is unchanged: a stable user is never offered a release candidate. The
+// /releases/latest endpoint only returns stable releases.
+func TestFetchLatestReleaseWithoutPreStillPrefersStable(t *testing.T) {
+	useHTTPTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/releases/latest") {
+			_, _ = w.Write([]byte(`{"tag_name": "v1.0.0", "prerelease": false, "assets": []}`))
+			return
+		}
+		t.Errorf("unexpected path: %s", r.URL.Path)
+	})
+
+	rel, err := fetchLatestRelease(context.Background(), false)
+	if err != nil {
+		t.Fatalf("fetchLatestRelease: %v", err)
+	}
 	if rel.TagName != "v1.0.0" {
-		t.Errorf("TagName = %q, want the stable release %q over the newer prerelease", rel.TagName, "v1.0.0")
+		t.Errorf("TagName = %q, want the stable release %q", rel.TagName, "v1.0.0")
+	}
+}
+
+func TestHighestRelease(t *testing.T) {
+	cases := []struct {
+		name       string
+		want       string
+		releases   []Release
+		includePre bool
+		wantFound  bool
+	}{
+		{
+			name:       "prerelease of an unreleased version outranks the previous stable",
+			releases:   []Release{{TagName: "v0.0.6"}, {TagName: "v0.0.7-rc.1", Prerelease: true}},
+			includePre: true, want: "v0.0.7-rc.1", wantFound: true,
+		},
+		{
+			name:       "stable outranks its own prerelease",
+			releases:   []Release{{TagName: "v0.0.7-rc.1", Prerelease: true}, {TagName: "v0.0.7"}},
+			includePre: true, want: "v0.0.7", wantFound: true,
+		},
+		{
+			name:       "newest rc wins among prereleases",
+			releases:   []Release{{TagName: "v0.0.7-rc.2", Prerelease: true}, {TagName: "v0.0.7-rc.10", Prerelease: true}, {TagName: "v0.0.7-rc.1", Prerelease: true}},
+			includePre: true, want: "v0.0.7-rc.10", wantFound: true,
+		},
+		{
+			name:       "prereleases ignored without includePre",
+			releases:   []Release{{TagName: "v0.0.6"}, {TagName: "v0.0.7-rc.1", Prerelease: true}},
+			includePre: false, want: "v0.0.6", wantFound: true,
+		},
+		{
+			name:       "only prereleases and includePre false finds nothing",
+			releases:   []Release{{TagName: "v0.0.7-rc.1", Prerelease: true}},
+			includePre: false, wantFound: false,
+		},
+		{
+			name:       "bare version tags are accepted",
+			releases:   []Release{{TagName: "0.0.6"}, {TagName: "0.0.7-rc.1", Prerelease: true}},
+			includePre: true, want: "0.0.7-rc.1", wantFound: true,
+		},
+		{
+			name:       "invalid tags ignored",
+			releases:   []Release{{TagName: "not-semver"}, {TagName: "v1.0.0"}},
+			includePre: true, want: "v1.0.0", wantFound: true,
+		},
+		{name: "empty list", includePre: true, wantFound: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, found := highestRelease(tc.releases, tc.includePre)
+			if found != tc.wantFound {
+				t.Fatalf("found = %v, want %v", found, tc.wantFound)
+			}
+			if found && got.TagName != tc.want {
+				t.Errorf("TagName = %q, want %q", got.TagName, tc.want)
+			}
+		})
 	}
 }
 
