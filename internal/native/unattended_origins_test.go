@@ -3,8 +3,12 @@ package native
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/Elysium-Labs-EU/themis/internal/audit"
+	"github.com/Elysium-Labs-EU/themis/internal/checkreport"
 )
 
 // realDryRun is a trimmed, verbatim capture of `unattended-upgrade
@@ -178,5 +182,79 @@ func TestUnattendedOriginsFinding(t *testing.T) {
 				t.Errorf("want %s, got %+v", tc.wantID, f)
 			}
 		})
+	}
+}
+
+func TestOriginsDescriptionListsSourceNames(t *testing.T) {
+	f := unattendedOriginsDecision(realDryRun)
+	if f == nil {
+		t.Fatal("want a finding")
+	}
+	for _, name := range []string{"deb.sury.org", "MariaDB", "MariaDB Enterprise"} {
+		if !strings.Contains(f.Description, name) {
+			t.Errorf("Description %q missing source name %q", f.Description, name)
+		}
+	}
+	if strings.Contains(f.Description, "Debian Backports") {
+		t.Errorf("Description %q lists a stock-excluded source", f.Description)
+	}
+}
+
+func TestUnknownDescriptionCarriesReason(t *testing.T) {
+	f := unattendedOriginsUnknown("dry-run failed: exit status 1")
+	if !strings.Contains(f.Description, "dry-run failed: exit status 1") {
+		t.Errorf("Description %q does not carry the reason", f.Description)
+	}
+}
+
+// A hostile Release file must not get terminal escape sequences into a
+// Description that is printed straight to the operator's terminal.
+func TestOriginNamesNeutralizeControlCharacters(t *testing.T) {
+	got := originNames([]aptSource{{Origin: "evil\x1b[31m\nname"}, {Origin: "Fine"}})
+	if strings.ContainsAny(got, "\x1b\n") {
+		t.Errorf("originNames kept control characters: %q", got)
+	}
+	if !strings.Contains(got, "Fine") {
+		t.Errorf("originNames = %q, want Fine kept", got)
+	}
+}
+
+func TestOriginNamesCapsListAndLength(t *testing.T) {
+	var many []aptSource
+	for i := range 30 {
+		many = append(many, aptSource{Origin: fmt.Sprintf("n%02d-", i) + strings.Repeat("x", 200)})
+	}
+	got := originNames(many)
+	if !strings.Contains(got, "more") {
+		t.Errorf("originNames = %q, want a '+N more' marker", got)
+	}
+	if len(got) > 2000 {
+		t.Errorf("originNames is %d bytes, over checkreport's field limit", len(got))
+	}
+}
+
+// Findings must survive checkreport.Build with the text the operator needs
+// still in a field that is printed. Details is not carried for audit
+// findings, so both findings keep their key text in Description.
+func TestFindingsKeepKeyTextThroughCheckreport(t *testing.T) {
+	gap := unattendedOriginsDecision(realDryRun)
+	unknown := unattendedOriginsUnknown("dry-run failed: exit status 1")
+	needrestart := needrestartDecision(true, false)
+	if gap == nil || needrestart == nil {
+		t.Fatalf("want findings, got gap=%v needrestart=%v", gap, needrestart)
+	}
+	report := checkreport.Build([]audit.Finding{*gap, *unknown, *needrestart}, nil)
+	if len(report.Findings) != 3 {
+		t.Fatalf("got %d findings, want 3 (distinct TestIDs must not merge): %+v", len(report.Findings), report.Findings)
+	}
+	wants := []string{"deb.sury.org", "dry-run failed: exit status 1", "apt-get install needrestart"}
+	for i, want := range wants {
+		f := report.Findings[i]
+		if f.Malformed || !f.Actionable {
+			t.Errorf("%s: Malformed=%v Actionable=%v, want a trusted, actionable finding", f.TestID, f.Malformed, f.Actionable)
+		}
+		if !strings.Contains(f.Description+" "+f.Solution, want) {
+			t.Errorf("%s: printed fields %q lack %q", f.TestID, f.Description+" "+f.Solution, want)
+		}
 	}
 }
