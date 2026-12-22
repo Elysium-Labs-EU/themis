@@ -72,6 +72,10 @@ func run(ctx context.Context, runner commandRunner) ([]audit.Finding, error) {
 		findings = append(findings, *uu)
 	}
 
+	if origins := unattendedOriginsFinding(ctx, runner); origins != nil {
+		findings = append(findings, *origins)
+	}
+
 	return findings, nil
 }
 
