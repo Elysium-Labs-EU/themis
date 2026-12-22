@@ -125,8 +125,9 @@ func TestRunCombinesBothFindings(t *testing.T) {
 	// finding constructors deterministically fall through to their
 	// "active/installed but unconfigured" branch below.
 	runner := stubRunner(t, map[string]stubResult{
-		"systemctl":  {err: nil},
-		"dpkg-query": {out: "install ok installed"},
+		"systemctl":          {err: nil},
+		"dpkg-query":         {out: "install ok installed"},
+		"unattended-upgrade": {out: "Allowed origins are: x\nNo packages found that can be upgraded unattended"},
 	})
 
 	findings, err := run(context.Background(), runner)
