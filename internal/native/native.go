@@ -80,6 +80,10 @@ func run(ctx context.Context, runner commandRunner) ([]audit.Finding, error) {
 		findings = append(findings, *nr)
 	}
 
+	if ng := nginxFinding(ctx, runner); ng != nil {
+		findings = append(findings, *ng)
+	}
+
 	return findings, nil
 }
 

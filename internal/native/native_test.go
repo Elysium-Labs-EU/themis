@@ -5,6 +5,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/Elysium-Labs-EU/themis/internal/binpath"
 )
 
 func TestDpkgStatusInstalled(t *testing.T) {
@@ -125,6 +127,7 @@ func TestRunCombinesBothFindings(t *testing.T) {
 	// finding constructors deterministically fall through to their
 	// "active/installed but unconfigured" branch below.
 	runner := stubRunner(t, map[string]stubResult{
+		"nginx":              {err: binpath.ErrNotFound},
 		"systemctl":          {err: nil},
 		"dpkg-query":         {out: "install ok installed"},
 		"unattended-upgrade": {out: "Allowed origins are: x\nNo packages found that can be upgraded unattended"},
@@ -148,6 +151,7 @@ func TestRunCombinesBothFindings(t *testing.T) {
 func TestRunInactiveAndNotInstalled(t *testing.T) {
 	boom := errors.New("boom")
 	runner := stubRunner(t, map[string]stubResult{
+		"nginx":      {err: binpath.ErrNotFound},
 		"systemctl":  {err: boom},
 		"dpkg-query": {err: boom},
 	})
