@@ -14,6 +14,7 @@
 package binpath
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -35,6 +36,9 @@ var TrustedDirs = []string{
 // SanitizedPath is the $PATH value Environ pins on every spawned child
 // process.
 var SanitizedPath = strings.Join(TrustedDirs, ":")
+
+// ErrNotFound reports that a command is in none of TrustedDirs.
+var ErrNotFound = errors.New("not found")
 
 // Resolve finds name in TrustedDirs and returns its absolute path. It
 // never consults $PATH or any other environment-controlled search order.
@@ -68,7 +72,7 @@ func resolveIn(name string, dirs []string, exists func(string) bool) (string, er
 			return p, nil
 		}
 	}
-	return "", fmt.Errorf("%s: not found in trusted dirs %v", name, dirs)
+	return "", fmt.Errorf("%s: %w in trusted dirs %v", name, ErrNotFound, dirs)
 }
 
 func fileExists(path string) bool {
