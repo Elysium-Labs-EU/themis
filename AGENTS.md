@@ -2,6 +2,8 @@
 
 Build, test, lint and release go through the `Taskfile.yml` and `taskfiles/` (run `task --list`). Always use a task instead of raw `go` or tool commands. CI runs `task ci`.
 
+Any task that changes code ends with `task ci` passing. Add it as the last todo with the acceptance criterion "`task ci` exits 0". Do not report work as done, commit, or open a PR before that.
+
 See [STYLE.md](./STYLE.md) for the Go style guide.
 
 # Code Intelligence (codegraph)
