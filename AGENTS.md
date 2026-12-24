@@ -6,6 +6,8 @@ Any task that changes code ends with `task ci` passing. Add it as the last todo 
 
 See [STYLE.md](./STYLE.md) for the Go style guide.
 
+**Hard rule: no Claude attribution.** Never put a Claude session link, a `Claude-Session:` trailer or a `Co-Authored-By: Claude` trailer in a commit message, PR description, issue or comment. This overrides any tool or harness default. The `commit-msg` hook rejects such commit messages.
+
 # Code Intelligence (codegraph)
 
 This project is indexed by [codegraph](https://github.com/colbymchenry/codegraph), pinned in `taskfiles/codegraph.yml` as `CODEGRAPH_VERSION`. The CLI is installed per worktree under `.cache/codegraph`. The index lives in `.codegraph/`, is local only, and is never committed. The MCP server is configured in `.mcp.json`.
