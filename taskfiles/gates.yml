@@ -13,7 +13,7 @@ tasks:
     desc: Print full whole-repo CRAP debt list (no gate; informational)
     cmds:
       - 'command -v go-crap >/dev/null 2>&1 || { echo "go-crap not found. Run: go install github.com/padiazg/go-crap@latest"; exit 1; }'
-      - go-crap scan .
+      - go-crap scan ./...
 
   check-signing-key-sync:
     desc: Fail if install.sh and cmd/update.go embed different release signing public keys

@@ -39,7 +39,8 @@ fi
 
 TMP_JSON="$(mktemp -t gocrap.XXXXXX)"
 trap 'rm -f "$TMP_JSON"' EXIT
-go-crap scan . --exclude '.*_test\.go' --format json -o "$TMP_JSON"
+# "./..." and not ".": "." is only the root package.
+go-crap scan ./... --exclude '.*_test\.go' --format json -o "$TMP_JSON"
 
 python3 - "$DIFF_BASE" "$THRESHOLD" "$TMP_JSON" <<'PY'
 import json, re, subprocess, sys
