@@ -566,3 +566,21 @@ func TestResolveTrustedCIDRRejectsInvalidTrustFlag(t *testing.T) {
 		t.Fatal("expected runApply to fail with an invalid --trust value")
 	}
 }
+
+func TestRecordRevertDataMerges(t *testing.T) {
+	const testID = "THEMIS-TEST-MERGE"
+	fix.Registry[testID] = fix.Fix{Merge: func(recorded, latest []byte) ([]byte, error) {
+		return append(append([]byte{}, recorded...), latest...), nil
+	}}
+	t.Cleanup(func() { delete(fix.Registry, testID) })
+
+	var snap state.Snapshot
+	for _, data := range []string{`1`, `2`} {
+		if err := recordRevertData(&snap, testID, []byte(data)); err != nil {
+			t.Fatalf("recordRevertData: %v", err)
+		}
+	}
+	if len(snap.Entries) != 1 || string(snap.Entries[0].RevertData) != "12" {
+		t.Errorf("entries = %+v", snap.Entries)
+	}
+}

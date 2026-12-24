@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Integration tests here drive each host-mutating Fix's real Apply then
@@ -275,5 +276,88 @@ func assertFirewallPriorStateRestored(t *testing.T, prevInstalled, prevActive bo
 	}
 	if got := parseDefaultIncoming(after); prevDefault != "" && got != prevDefault {
 		t.Errorf("default incoming after revert = %q, want prior %q:\n%s", got, prevDefault, after)
+	}
+}
+
+// TestIntegrationNginxTLS drives the fix against a real nginx serving a
+// TLS site, and verifies with real handshakes.
+func TestIntegrationNginxTLS(t *testing.T) {
+	requireApt(t)
+	requireSystemd(t)
+	requireMutationOptIn(t)
+
+	mustRun(t, "apt-get", "install", "-y", "nginx", "openssl")
+	mustRun(t, "systemctl", "start", "nginx")
+
+	const (
+		cert = "/etc/nginx/themis-it.crt"
+		key  = "/etc/nginx/themis-it.key"
+		site = "/etc/nginx/sites-available/themis-it"
+		link = "/etc/nginx/sites-enabled/themis-it"
+	)
+	mustRun(t, "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+		"-subj", "/CN=themis-it", "-keyout", key, "-out", cert)
+	conf := "server {\n\tlisten 127.0.0.1:8443 ssl;\n\tssl_certificate " + cert +
+		";\n\tssl_certificate_key " + key + ";\n\tssl_protocols TLSv1.2;\n\tssl_ciphers HIGH:!aNULL;\n}\n"
+	if err := os.WriteFile(site, []byte(conf), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(link)
+	if err := os.Symlink(site, link); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		for _, p := range []string{link, site, cert, key} {
+			_ = os.Remove(p)
+		}
+		_ = exec.Command("systemctl", "reload", "nginx").Run()
+	})
+	mustRun(t, "systemctl", "reload", "nginx")
+
+	handshake := func(cipher string) bool {
+		cmd := exec.Command("openssl", "s_client", "-connect", "127.0.0.1:8443", "-tls1_2", "-cipher", cipher) //nolint:gosec // fixed literals in a test
+		return cmd.Run() == nil
+	}
+	const cbc = "ECDHE-RSA-AES128-SHA"
+	if !handshake(cbc) {
+		t.Fatal("precondition: CBC handshake should succeed before apply")
+	}
+
+	before, err := os.ReadFile("/etc/nginx/nginx.conf")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	fx := nginxTLSFix()
+	data, err := fx.Apply()
+	t.Cleanup(func() {
+		if data != nil {
+			_ = fx.Revert(data)
+		}
+	})
+	if err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	mustRun(t, "nginx", "-t")
+	// A reload is asynchronous: old workers keep answering for a moment.
+	time.Sleep(time.Second)
+	if handshake(cbc) {
+		t.Error("CBC handshake still succeeds after apply")
+	}
+	if !handshake("ECDHE-RSA-AES128-GCM-SHA256") {
+		t.Error("GCM handshake fails after apply")
+	}
+	if ok, err := fx.Check(); err != nil || !ok {
+		t.Errorf("Check after apply = %v, %v", ok, err)
+	}
+
+	if err := fx.Revert(data); err != nil {
+		t.Fatalf("Revert: %v", err)
+	}
+	data = nil
+	for path, want := range map[string]string{site: conf, "/etc/nginx/nginx.conf": string(before)} {
+		if got, err := os.ReadFile(path); err != nil || string(got) != want { //nolint:gosec // fixed paths
+			t.Errorf("%s not restored: %v\n%s", path, err, got)
+		}
 	}
 }
