@@ -25,9 +25,10 @@ const (
 	maxListedServers = 10
 )
 
-// nginxFinding reports the effective nginx config, read with `nginx -T` so
-// that included files count. It returns nil on a host without nginx.
-func nginxFinding(ctx context.Context, runner commandRunner) *audit.Finding {
+// nginxFindings reads the effective nginx config with `nginx -T`, so that
+// included files count, and reports on it. It returns nil on a host without
+// nginx.
+func nginxFindings(ctx context.Context, runner commandRunner) []audit.Finding {
 	ctx, cancel := context.WithTimeout(ctx, nginxDumpTimeout)
 	defer cancel()
 	out, err := runner(ctx, "nginx", "-T")
@@ -35,16 +36,23 @@ func nginxFinding(ctx context.Context, runner commandRunner) *audit.Finding {
 		return nil
 	}
 	if err != nil {
-		return nginxUnknown(fmt.Sprintf("nginx -T failed: %v", err))
+		return []audit.Finding{*nginxUnknown(fmt.Sprintf("nginx -T failed: %v", err))}
 	}
 	if len(out) > maxNginxDump {
-		return nginxUnknown("nginx -T output is too large")
+		return []audit.Finding{*nginxUnknown("nginx -T output is too large")}
 	}
 	config, err := nginx.Parse(out)
 	if err != nil {
-		return nginxUnknown(err.Error())
+		return []audit.Finding{*nginxUnknown(err.Error())}
 	}
-	return nginxServersFinding(nginx.Servers(config))
+	servers := nginx.Servers(config)
+	var findings []audit.Finding
+	for _, f := range []*audit.Finding{nginxServersFinding(servers), nginxCSPFinding(servers)} {
+		if f != nil {
+			findings = append(findings, *f)
+		}
+	}
+	return findings
 }
 
 // nginxServersFinding lists servers, or returns nil when there are none. It
@@ -53,14 +61,7 @@ func nginxServersFinding(servers []nginx.Server) *audit.Finding {
 	if len(servers) == 0 {
 		return nil
 	}
-	parts := make([]string, 0, min(len(servers), maxListedServers))
-	for i := range servers[:min(len(servers), maxListedServers)] {
-		parts = append(parts, describeServer(&servers[i]))
-	}
-	if extra := len(servers) - maxListedServers; extra > 0 {
-		parts = append(parts, fmt.Sprintf("+%d more", extra))
-	}
-	list := strings.Join(parts, "; ")
+	list := describeServers(servers)
 	return &audit.Finding{
 		TestID:      nginxTestID,
 		Description: fmt.Sprintf("nginx serves %d server block(s): %s", len(servers), list),
@@ -69,6 +70,18 @@ func nginxServersFinding(servers []nginx.Server) *audit.Finding {
 		Kind:        "suggestion",
 		Source:      "themis",
 	}
+}
+
+// describeServers lists at most maxListedServers servers. Pure — no I/O.
+func describeServers(servers []nginx.Server) string {
+	parts := make([]string, 0, min(len(servers), maxListedServers))
+	for i := range servers[:min(len(servers), maxListedServers)] {
+		parts = append(parts, describeServer(&servers[i]))
+	}
+	if extra := len(servers) - maxListedServers; extra > 0 {
+		parts = append(parts, fmt.Sprintf("+%d more", extra))
+	}
+	return strings.Join(parts, "; ")
 }
 
 // describeServer renders one server block as "names (listen)". Pure — no I/O.

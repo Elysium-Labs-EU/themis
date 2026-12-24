@@ -43,15 +43,16 @@ func TestNginxFinding(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			runner := stubRunner(t, map[string]stubResult{"nginx": {out: tc.out, err: tc.err}})
-			f := nginxFinding(context.Background(), runner)
+			findings := nginxFindings(context.Background(), runner)
 			if tc.wantID == "" {
-				if f != nil {
-					t.Fatalf("finding = %+v, want none", f)
+				if len(findings) != 0 {
+					t.Fatalf("findings = %+v, want none", findings)
 				}
 				return
 			}
-			if f == nil || f.TestID != tc.wantID || !strings.Contains(f.Description, tc.want) {
-				t.Fatalf("finding = %+v, want %s containing %q", f, tc.wantID, tc.want)
+			// The server list comes first; other nginx findings follow it.
+			if len(findings) == 0 || findings[0].TestID != tc.wantID || !strings.Contains(findings[0].Description, tc.want) {
+				t.Fatalf("findings = %+v, want %s containing %q first", findings, tc.wantID, tc.want)
 			}
 		})
 	}

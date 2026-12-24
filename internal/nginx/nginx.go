@@ -26,6 +26,7 @@ type Server struct {
 	Names      []string    // server_name values
 	Listen     []string    // listen values, each with its parameters
 	Directives []Directive // the block's children, includes expanded
+	Headers    []Directive // add_header statements in effect at server level
 }
 
 // maxDirectives bounds include expansion, so a config that includes the
@@ -80,7 +81,9 @@ func Servers(config []Directive) []Server {
 			if d.Name != "server" || d.Block == nil {
 				continue
 			}
-			servers = append(servers, newServer(d))
+			s := newServer(d)
+			s.Headers = AddHeaders(d.Block, AddHeaders(top.Block, nil))
+			servers = append(servers, s)
 		}
 	}
 	return servers
@@ -97,6 +100,22 @@ func newServer(d *Directive) Server {
 		}
 	}
 	return s
+}
+
+// AddHeaders returns the add_header statements in effect in block, given
+// those in effect in the enclosing block. A block with any add_header of its
+// own inherits none of them.
+func AddHeaders(block, inherited []Directive) []Directive {
+	var own []Directive
+	for i := range block {
+		if block[i].Name == "add_header" {
+			own = append(own, block[i])
+		}
+	}
+	if own == nil {
+		return inherited
+	}
+	return own
 }
 
 // expander carries the state of one include expansion.
