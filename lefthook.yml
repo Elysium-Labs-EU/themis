@@ -1,4 +1,6 @@
 # yaml-language-server: $schema=https://json.schemastore.org/lefthook.json
+min_version: 2.3.3
+
 pre-push:
   commands:
     coverage:
