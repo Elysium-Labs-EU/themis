@@ -1,4 +1,8 @@
 # yaml-language-server: $schema=https://json.schemastore.org/lefthook.json
+commit-msg:
+  commands:
+    no-claude-attribution:
+      run: bash scripts/check-no-attribution.sh {1}
 min_version: 2.3.3
 
 pre-push:
