@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -43,7 +44,7 @@ func TestNginxFinding(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			runner := stubRunner(t, map[string]stubResult{"nginx": {out: tc.out, err: tc.err}})
-			findings := nginxFindings(context.Background(), runner)
+			findings := nginxFindings(context.Background(), runner, noAnswer)
 			if tc.wantID == "" {
 				if len(findings) != 0 {
 					t.Fatalf("findings = %+v, want none", findings)
@@ -56,4 +57,26 @@ func TestNginxFinding(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A TLS server block is listed and also asked for its security.txt.
+func TestNginxFindingsChecksSecurityTxt(t *testing.T) {
+	const dump = "# configuration file /etc/nginx/nginx.conf:\nhttp { server { listen 443 ssl; server_name a.example; } }"
+	runner := stubRunner(t, map[string]stubResult{"nginx": {out: dump}})
+	fetch := func(context.Context, dialTarget, string) (httpResponse, error) {
+		return httpResponse{status: 404}, nil
+	}
+
+	var got []string
+	for _, f := range nginxFindings(context.Background(), runner, fetch) {
+		got = append(got, f.TestID)
+	}
+	if want := []string{nginxTestID, nginxCSPTestID, securityTxtTestID}; !slices.Equal(got, want) {
+		t.Fatalf("test IDs = %v, want %v", got, want)
+	}
+}
+
+// noAnswer is the fetcher for tests that are not about security.txt.
+func noAnswer(context.Context, dialTarget, string) (httpResponse, error) {
+	return httpResponse{}, errors.New("no server")
 }

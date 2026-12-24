@@ -49,11 +49,11 @@ type commandRunner func(ctx context.Context, name string, args ...string) (strin
 
 // Run executes every native check and returns their findings.
 func (Source) Run(ctx context.Context) ([]audit.Finding, error) {
-	return run(ctx, runCmdOutput)
+	return run(ctx, runCmdOutput, fetchHTTPS)
 }
 
 // run is the injectable core behind Source.Run.
-func run(ctx context.Context, runner commandRunner) ([]audit.Finding, error) {
+func run(ctx context.Context, runner commandRunner, fetch httpFetcher) ([]audit.Finding, error) {
 	var findings []audit.Finding
 
 	f2b, err := fail2banFinding(ctx, runner)
@@ -80,7 +80,7 @@ func run(ctx context.Context, runner commandRunner) ([]audit.Finding, error) {
 		findings = append(findings, *nr)
 	}
 
-	findings = append(findings, nginxFindings(ctx, runner)...)
+	findings = append(findings, nginxFindings(ctx, runner, fetch)...)
 
 	return findings, nil
 }
