@@ -8,7 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Elysium-Labs-EU/themis/internal/audit"
 	"github.com/Elysium-Labs-EU/themis/internal/binpath"
+	"github.com/Elysium-Labs-EU/themis/internal/fix"
 )
 
 func TestNginxFinding(t *testing.T) {
@@ -71,7 +73,7 @@ func TestNginxFindingsChecksSecurityTxt(t *testing.T) {
 	for _, f := range nginxFindings(context.Background(), runner, fetch) {
 		got = append(got, f.TestID)
 	}
-	if want := []string{nginxTestID, nginxCSPTestID, securityTxtTestID}; !slices.Equal(got, want) {
+	if want := []string{nginxTestID, nginxCSPTestID, fix.NginxTLSTestID, securityTxtTestID}; !slices.Equal(got, want) {
 		t.Fatalf("test IDs = %v, want %v", got, want)
 	}
 }
@@ -79,4 +81,26 @@ func TestNginxFindingsChecksSecurityTxt(t *testing.T) {
 // noAnswer is the fetcher for tests that are not about security.txt.
 func noAnswer(context.Context, dialTarget, string) (httpResponse, error) {
 	return httpResponse{}, errors.New("no server")
+}
+
+func TestNginxFindingsIncludeTLS(t *testing.T) {
+	const marker = "# configuration file /etc/nginx/nginx.conf:\n"
+	cases := []struct {
+		name, conf string
+		want       bool
+	}{
+		{"weak", "http { ssl_protocols TLSv1; server { listen 443 ssl; } }", true},
+		{"no TLS", "http { server { listen 80; } }", false},
+	}
+	for _, c := range cases {
+		calls := 0
+		findings := nginxFindings(context.Background(), func(context.Context, string, ...string) (string, error) {
+			calls++
+			return marker + c.conf, nil
+		}, noAnswer)
+		got := slices.ContainsFunc(findings, func(f audit.Finding) bool { return f.TestID == fix.NginxTLSTestID })
+		if got != c.want || calls != 1 {
+			t.Errorf("%s: TLS finding = %v after %d nginx runs, want %v after 1", c.name, got, calls, c.want)
+		}
+	}
 }

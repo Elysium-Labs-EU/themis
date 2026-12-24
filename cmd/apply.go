@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"strings"
 	"time"
 
@@ -137,7 +138,9 @@ func applyAndSave(cmd *cobra.Command, statePath string, apply func() ([]byte, er
 	if applyErr != nil {
 		return recordFailedApply(cmd, statePath, p.TestID, applyErr, revertData, snap)
 	}
-	snap.Entries = state.Upsert(snap.Entries, state.Entry{TestID: p.TestID, RevertData: revertData})
+	if err := recordRevertData(snap, p.TestID, revertData); err != nil {
+		return outcomeFailed, fmt.Errorf("applying %s: succeeded but %w", p.TestID, err)
+	}
 	if saveErr := state.Save(statePath, *snap); saveErr != nil {
 		return outcomeFailed, fmt.Errorf("applying %s: succeeded but failed to save rollback state: %w", p.TestID, saveErr)
 	}
@@ -156,12 +159,29 @@ func recordFailedApply(cmd *cobra.Command, statePath, testID string, applyErr er
 		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  %s %s — %s\n", ui.FixLabel("[failed]", ui.StatusFailed), ui.TextBold.Render(testID), applyErr)
 		return outcomeFailed, nil
 	}
-	snap.Entries = state.Upsert(snap.Entries, state.Entry{TestID: testID, RevertData: revertData})
+	if err := recordRevertData(snap, testID, revertData); err != nil {
+		return outcomeFailed, fmt.Errorf("applying %s: %w (%w)", testID, applyErr, err)
+	}
 	if saveErr := state.Save(statePath, *snap); saveErr != nil {
 		return outcomeFailed, fmt.Errorf("applying %s: %w (also failed to save partial rollback state: %w)", testID, applyErr, saveErr)
 	}
 	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  %s %s — %s (partial mutation recorded and revertible; rollback state saved to %s)\n", ui.FixLabel("[failed]", ui.StatusFailed), ui.TextBold.Render(testID), applyErr, statePath)
 	return outcomeFailed, nil
+}
+
+// recordRevertData puts testID's revert data in snap, merged with what an
+// earlier run recorded when the fix knows how.
+func recordRevertData(snap *state.Snapshot, testID string, data []byte) error {
+	i := slices.IndexFunc(snap.Entries, func(e state.Entry) bool { return e.TestID == testID })
+	if merge := fix.Registry[testID].Merge; merge != nil && i >= 0 {
+		merged, err := merge(snap.Entries[i].RevertData, data)
+		if err != nil {
+			return fmt.Errorf("merging rollback state: %w", err)
+		}
+		data = merged
+	}
+	snap.Entries = state.Upsert(snap.Entries, state.Entry{TestID: testID, RevertData: data})
+	return nil
 }
 
 // reportApplyOutcome prints the run summary and turns any failures into the

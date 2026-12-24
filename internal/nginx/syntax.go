@@ -11,8 +11,9 @@ const maxDepth = 64
 // token is a word or one of the punctuation marks ";", "{" and "}". quoted
 // keeps a quoted "}" apart from the punctuation mark.
 type token struct {
-	text   string
-	quoted bool
+	text       string
+	start, end int
+	quoted     bool
 }
 
 // isMark reports whether t is the punctuation mark, not a quoted word.
@@ -44,6 +45,7 @@ func parseBlock(file string, tokens []token, depth int) ([]Directive, []token, e
 	}
 	directives := []Directive{}
 	var words []string
+	start := 0
 	for len(tokens) > 0 {
 		t := tokens[0]
 		switch {
@@ -56,10 +58,11 @@ func parseBlock(file string, tokens []token, depth int) ([]Directive, []token, e
 			if len(words) == 0 {
 				return nil, nil, errors.New("unexpected " + t.text)
 			}
-			d := Directive{Name: words[0], Args: words[1:], File: file}
+			d := Directive{Name: words[0], Args: words[1:], File: file, Start: start, End: t.end}
 			words = nil
 			tokens = tokens[1:]
 			if isMark(t, "{") {
+				d.Body = t.end
 				block, rest, err := parseBlock(file, tokens, depth+1)
 				if err != nil {
 					return nil, nil, err
@@ -67,10 +70,13 @@ func parseBlock(file string, tokens []token, depth int) ([]Directive, []token, e
 				if len(rest) == 0 {
 					return nil, nil, errors.New(`missing "}"`)
 				}
-				d.Block, tokens = block, rest[1:]
+				d.Block, d.End, tokens = block, rest[0].end, rest[1:]
 			}
 			directives = append(directives, d)
 		default:
+			if len(words) == 0 {
+				start = t.start
+			}
 			words = append(words, t.text)
 			tokens = tokens[1:]
 		}
@@ -94,18 +100,18 @@ func tokenize(text string) ([]token, error) {
 				i++
 			}
 		case ';', '{', '}':
-			tokens = append(tokens, token{text: string(c)})
+			tokens = append(tokens, token{text: string(c), start: i, end: i + 1})
 			i++
 		case '"', '\'':
 			word, next, err := readQuoted(text, i)
 			if err != nil {
 				return nil, err
 			}
-			tokens = append(tokens, token{text: word, quoted: true})
+			tokens = append(tokens, token{text: word, quoted: true, start: i, end: next})
 			i = next
 		default:
 			word, next := readWord(text, i)
-			tokens = append(tokens, token{text: word})
+			tokens = append(tokens, token{text: word, start: i, end: next})
 			i = next
 		}
 	}

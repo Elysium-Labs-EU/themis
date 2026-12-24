@@ -27,7 +27,12 @@ type Fix struct {
 	// exempt (interactively, or from --yes/--trust) and calls SetTrust with
 	// it (or "" for no exemption) before Apply runs.
 	SetTrust func(cidr string)
-	TestID   string
+	// Merge, if set, combines the revert data already recorded for this fix
+	// with that of a later Apply. Without it the later data replaces the
+	// earlier, which loses the originals of anything only the first Apply
+	// changed.
+	Merge  func(recorded, latest []byte) ([]byte, error)
+	TestID string
 	// LynisID is the raw Lynis test ID this fix addresses, when it
 	// differs from TestID (e.g. one Lynis finding split across several
 	// fixes). Empty means LynisID == TestID.
@@ -52,4 +57,5 @@ var Registry = map[string]Fix{
 	"PKGS-7392":           autoUpdatesFix(),
 	"KRNL-6000":           sysctlHardeningFix(),
 	Fail2banTestID:        fail2banFix(),
+	NginxTLSTestID:        nginxTLSFix(),
 }

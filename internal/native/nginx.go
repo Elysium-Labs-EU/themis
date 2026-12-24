@@ -10,6 +10,7 @@ import (
 
 	"github.com/Elysium-Labs-EU/themis/internal/audit"
 	"github.com/Elysium-Labs-EU/themis/internal/binpath"
+	"github.com/Elysium-Labs-EU/themis/internal/fix"
 	"github.com/Elysium-Labs-EU/themis/internal/nginx"
 )
 
@@ -28,12 +29,13 @@ const (
 // nginxFindings runs every check that needs the effective nginx config. It
 // returns nil on a host without nginx.
 func nginxFindings(ctx context.Context, runner commandRunner, fetch httpFetcher) []audit.Finding {
-	servers, unknown := readNginxServers(ctx, runner)
+	config, unknown := readNginxConfig(ctx, runner)
 	if unknown != nil {
 		return []audit.Finding{*unknown}
 	}
+	servers := nginx.Servers(config)
 	var findings []audit.Finding
-	for _, f := range []*audit.Finding{nginxServersFinding(servers), nginxCSPFinding(servers)} {
+	for _, f := range []*audit.Finding{nginxServersFinding(servers), nginxCSPFinding(servers), nginxTLSFinding(config)} {
 		if f != nil {
 			findings = append(findings, *f)
 		}
@@ -42,10 +44,10 @@ func nginxFindings(ctx context.Context, runner commandRunner, fetch httpFetcher)
 	return append(findings, securityTxtFindings(ctx, sites, skipped, fetch, time.Now())...)
 }
 
-// readNginxServers reads the config with `nginx -T`, so that included files
-// count. It returns no servers and no finding on a host without nginx, and a
+// readNginxConfig reads the config with `nginx -T`, so that included files
+// count. It returns no config and no finding on a host without nginx, and a
 // finding when the config could not be read.
-func readNginxServers(ctx context.Context, runner commandRunner) ([]nginx.Server, *audit.Finding) {
+func readNginxConfig(ctx context.Context, runner commandRunner) ([]nginx.Directive, *audit.Finding) {
 	ctx, cancel := context.WithTimeout(ctx, nginxDumpTimeout)
 	defer cancel()
 	out, err := runner(ctx, "nginx", "-T")
@@ -62,7 +64,23 @@ func readNginxServers(ctx context.Context, runner commandRunner) ([]nginx.Server
 	if err != nil {
 		return nil, nginxUnknown(err.Error())
 	}
-	return nginx.Servers(config), nil
+	return config, nil
+}
+
+// nginxTLSFinding reports THEMIS-NGINX-TLS when nginx allows old TLS
+// versions or weak ciphers. Pure — no I/O.
+func nginxTLSFinding(config []nginx.Directive) *audit.Finding {
+	if nginx.AssessTLS(config).Compliant() {
+		return nil
+	}
+	return &audit.Finding{
+		TestID:      fix.NginxTLSTestID,
+		Description: "nginx does not restrict TLS to 1.2/1.3 with modern ciphers",
+		Details:     "-",
+		Solution:    "-",
+		Kind:        "suggestion",
+		Source:      "themis",
+	}
 }
 
 // nginxServersFinding lists servers, or returns nil when there are none. It

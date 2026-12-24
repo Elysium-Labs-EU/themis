@@ -18,6 +18,9 @@ type Directive struct {
 	File  string // the file the statement is written in
 	Args  []string
 	Block []Directive
+	// Start and End are the byte span of the statement in File, up to and
+	// including its ";" or "}". Body is the offset just past "{", or 0.
+	Start, End, Body int
 }
 
 // Server is one `server` block of the `http` context.
@@ -54,7 +57,13 @@ func Parse(dump string) ([]Directive, error) {
 			end = markers[i+1][0]
 		}
 		name := dump[m[2]:m[3]]
-		directives, err := parseFile(name, dump[m[1]:end])
+		// The marker's newline is not part of the file, so skipping it
+		// makes directive offsets match the file on disk.
+		start := m[1]
+		if start < end && dump[start] == '\n' {
+			start++
+		}
+		directives, err := parseFile(name, dump[start:end])
 		if err != nil {
 			return nil, fmt.Errorf("parsing %s: %w", name, err)
 		}
