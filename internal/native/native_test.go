@@ -133,7 +133,7 @@ func TestRunCombinesBothFindings(t *testing.T) {
 		"unattended-upgrade": {out: "Allowed origins are: x\nNo packages found that can be upgraded unattended"},
 	})
 
-	findings, err := run(context.Background(), runner)
+	findings, err := run(context.Background(), runner, nil)
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -156,7 +156,7 @@ func TestRunInactiveAndNotInstalled(t *testing.T) {
 		"dpkg-query": {err: boom},
 	})
 
-	findings, err := run(context.Background(), runner)
+	findings, err := run(context.Background(), runner, nil)
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}

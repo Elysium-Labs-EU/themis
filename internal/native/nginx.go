@@ -25,34 +25,44 @@ const (
 	maxListedServers = 10
 )
 
-// nginxFindings reads the effective nginx config with `nginx -T`, so that
-// included files count, and reports on it. It returns nil on a host without
-// nginx.
-func nginxFindings(ctx context.Context, runner commandRunner) []audit.Finding {
-	ctx, cancel := context.WithTimeout(ctx, nginxDumpTimeout)
-	defer cancel()
-	out, err := runner(ctx, "nginx", "-T")
-	if errors.Is(err, binpath.ErrNotFound) {
-		return nil
+// nginxFindings runs every check that needs the effective nginx config. It
+// returns nil on a host without nginx.
+func nginxFindings(ctx context.Context, runner commandRunner, fetch httpFetcher) []audit.Finding {
+	servers, unknown := readNginxServers(ctx, runner)
+	if unknown != nil {
+		return []audit.Finding{*unknown}
 	}
-	if err != nil {
-		return []audit.Finding{*nginxUnknown(fmt.Sprintf("nginx -T failed: %v", err))}
-	}
-	if len(out) > maxNginxDump {
-		return []audit.Finding{*nginxUnknown("nginx -T output is too large")}
-	}
-	config, err := nginx.Parse(out)
-	if err != nil {
-		return []audit.Finding{*nginxUnknown(err.Error())}
-	}
-	servers := nginx.Servers(config)
 	var findings []audit.Finding
 	for _, f := range []*audit.Finding{nginxServersFinding(servers), nginxCSPFinding(servers)} {
 		if f != nil {
 			findings = append(findings, *f)
 		}
 	}
-	return findings
+	sites, skipped := httpsSites(servers)
+	return append(findings, securityTxtFindings(ctx, sites, skipped, fetch, time.Now())...)
+}
+
+// readNginxServers reads the config with `nginx -T`, so that included files
+// count. It returns no servers and no finding on a host without nginx, and a
+// finding when the config could not be read.
+func readNginxServers(ctx context.Context, runner commandRunner) ([]nginx.Server, *audit.Finding) {
+	ctx, cancel := context.WithTimeout(ctx, nginxDumpTimeout)
+	defer cancel()
+	out, err := runner(ctx, "nginx", "-T")
+	if errors.Is(err, binpath.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, nginxUnknown(fmt.Sprintf("nginx -T failed: %v", err))
+	}
+	if len(out) > maxNginxDump {
+		return nil, nginxUnknown("nginx -T output is too large")
+	}
+	config, err := nginx.Parse(out)
+	if err != nil {
+		return nil, nginxUnknown(err.Error())
+	}
+	return nginx.Servers(config), nil
 }
 
 // nginxServersFinding lists servers, or returns nil when there are none. It
@@ -74,14 +84,11 @@ func nginxServersFinding(servers []nginx.Server) *audit.Finding {
 
 // describeServers lists at most maxListedServers servers. Pure — no I/O.
 func describeServers(servers []nginx.Server) string {
-	parts := make([]string, 0, min(len(servers), maxListedServers))
-	for i := range servers[:min(len(servers), maxListedServers)] {
+	parts := make([]string, 0, len(servers))
+	for i := range servers {
 		parts = append(parts, describeServer(&servers[i]))
 	}
-	if extra := len(servers) - maxListedServers; extra > 0 {
-		parts = append(parts, fmt.Sprintf("+%d more", extra))
-	}
-	return strings.Join(parts, "; ")
+	return joinCapped(parts, maxListedServers)
 }
 
 // describeServer renders one server block as "names (listen)". Pure — no I/O.
@@ -95,14 +102,26 @@ func describeServer(s *nginx.Server) string {
 	if len(s.Listen) > 0 {
 		listen = "listen " + strings.Join(s.Listen, ", ")
 	}
-	// Config text is printed to the operator's terminal, so control and
-	// escape characters are replaced.
+	return printable(names+" ("+listen+")", maxLen)
+}
+
+// joinCapped joins the first limit parts and counts the rest. Pure — no I/O.
+func joinCapped(parts []string, limit int) string {
+	if extra := len(parts) - limit; extra > 0 {
+		parts = append(parts[:limit:limit], fmt.Sprintf("+%d more", extra))
+	}
+	return strings.Join(parts, "; ")
+}
+
+// printable prepares outside text for the operator's terminal: control and
+// escape characters are replaced, and long text is cut. Pure — no I/O.
+func printable(s string, maxLen int) string {
 	text := []rune(strings.Map(func(r rune) rune {
 		if unicode.IsPrint(r) {
 			return r
 		}
 		return '?'
-	}, names+" ("+listen+")"))
+	}, s))
 	if len(text) > maxLen {
 		return string(text[:maxLen]) + "..."
 	}
