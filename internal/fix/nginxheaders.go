@@ -26,12 +26,12 @@ func nginxHeadersFixWith(outRun outputRunner, run cmdRunner) Fix {
 			}
 			return "", false, nil
 		},
-		Apply: func() ([]byte, error) {
+		Apply: func(record Recorder) ([]byte, error) {
 			report, err := assessNginxHeaders(outRun)
 			if err != nil {
 				return nil, err
 			}
-			return rewriteNginxFiles(report.Files(), report.Rewrite, run)
+			return rewriteNginxFiles(report.Files(), report.Rewrite, run, record)
 		},
 		Merge:      mergeNginxFiles,
 		RevertWarn: nginxRevertWarn,

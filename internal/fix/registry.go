@@ -3,11 +3,19 @@
 // Lynis equivalent) and knows how to detect, apply, and revert itself.
 package fix
 
+// Recorder saves a fix's revert data. Each call during one Apply replaces the
+// one before. A fix that gets an error must not change the host.
+type Recorder func(revertData []byte) error
+
 // Fix describes one hardening action: how to detect current state, apply
 // the fix, and revert it using the data Apply returned.
 type Fix struct {
-	Check  func() (satisfied bool, err error)
-	Apply  func() (revertData []byte, err error)
+	Check func() (satisfied bool, err error)
+	// Apply calls record before every change it makes to the host, with the
+	// revert data that undoes it. It returns the final revert data, which
+	// comes with the error when a change stayed on the host. An error without
+	// revert data means there is nothing to undo.
+	Apply  func(record Recorder) (revertData []byte, err error)
 	Revert func(revertData []byte) error
 	// Warn, if set, is checked by `apply` before Apply runs. It reports a
 	// situation this fix can't safely reason about on its own (e.g. another

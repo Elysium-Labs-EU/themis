@@ -60,7 +60,7 @@ func revertClean(t *testing.T, f Fix, data []byte) { //nolint:gocritic // test h
 // failedApply asserts Apply fails and still returns revert data.
 func failedApply(t *testing.T, f Fix) []byte { //nolint:gocritic // test helper
 	t.Helper()
-	data, err := f.Apply()
+	data, err := f.Apply(noRecord)
 	if err == nil {
 		t.Fatal("expected Apply to fail")
 	}
@@ -88,7 +88,7 @@ func TestAutoUpdatesUnreadableConfigInstallsNothing(t *testing.T) {
 	apt := &fakeApt{}
 	f := autoUpdatesFixWith(t.TempDir(), apt.run, apt.has)
 
-	if _, err := f.Apply(); err == nil {
+	if _, err := f.Apply(noRecord); err == nil {
 		t.Fatal("expected Apply to fail on an unreadable config")
 	}
 	if apt.installed {
@@ -139,16 +139,15 @@ func TestAutoUpdatesUnwrittenPackageConfigIsNotDrift(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "20auto-upgrades")
 	apt := &fakeApt{onInstall: func() {
 		seedFile(t, path, packagedAutoUpgrades)
-		if err := os.Chmod(path, 0o400); err != nil {
-			t.Fatalf("chmod: %v", err)
-		}
+		lockDir(t, filepath.Dir(path))
 	}}
 	f := autoUpdatesFixWith(path, apt.run, apt.has)
 
 	if os.Geteuid() == 0 {
-		t.Skip("root can write a read-only file")
+		t.Skip("root can write in a read-only directory")
 	}
 	data := failedApply(t, f)
+	unlockDir(t, filepath.Dir(path))
 	revertClean(t, f, data)
 
 	assertAbsent(t, path)
@@ -158,7 +157,7 @@ func TestFail2banUnreadableConfigInstallsNothing(t *testing.T) {
 	apt := &fakeApt{}
 	f := fail2banFixWith(t.TempDir(), apt.run, apt.has)
 
-	if _, err := f.Apply(); err == nil {
+	if _, err := f.Apply(noRecord); err == nil {
 		t.Fatal("expected Apply to fail on an unreadable config")
 	}
 	if apt.installed {
@@ -196,17 +195,31 @@ func TestFail2banWriteFailureIsRevertibleAfterRetry(t *testing.T) {
 // A write that fails leaves the original jail.local in place.
 func TestFail2banUnwrittenConfigIsNotDrift(t *testing.T) {
 	if os.Geteuid() == 0 {
-		t.Skip("root can write a read-only file")
+		t.Skip("root can write in a read-only directory")
 	}
 	path := filepath.Join(t.TempDir(), "jail.local")
 	original := "[sshd]\nenabled = false\n"
 	seedFile(t, path, original)
-	if err := os.Chmod(path, 0o400); err != nil {
-		t.Fatalf("chmod: %v", err)
-	}
+	lockDir(t, filepath.Dir(path))
 	apt := &fakeApt{}
 	f := fail2banFixWith(path, apt.run, apt.has)
 
 	data := failedApply(t, f)
 	assertRevertWarn(t, f, data, false)
+}
+
+// lockDir makes every write in dir fail, until unlockDir or the test's end.
+func lockDir(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatalf("chmod: %v", err)
+	}
+	t.Cleanup(func() { unlockDir(t, dir) })
+}
+
+func unlockDir(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatalf("chmod: %v", err)
+	}
 }

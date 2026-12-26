@@ -51,7 +51,7 @@ func TestFail2banFixLifecycle(t *testing.T) {
 		t.Fatalf("pre-apply Check = %v, %v; want false, nil", ok, err)
 	}
 
-	data, err := f.Apply()
+	data, err := f.Apply(noRecord)
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
@@ -81,7 +81,7 @@ func TestFail2banFixSetTrustExemptsCIDR(t *testing.T) {
 	f := fail2banFixWith(path, r.isActive, func(string) bool { return r.installed })
 
 	f.SetTrust("203.0.113.5/32")
-	if _, err := f.Apply(); err != nil {
+	if _, err := f.Apply(noRecord); err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
 
@@ -102,7 +102,7 @@ func TestFail2banFixNoTrustLeavesIgnoreIPUntouched(t *testing.T) {
 	r := &fakeRunner{}
 	f := fail2banFixWith(path, r.isActive, func(string) bool { return r.installed })
 
-	if _, err := f.Apply(); err != nil {
+	if _, err := f.Apply(noRecord); err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
 
@@ -119,7 +119,7 @@ func TestFail2banApplyInstallFailure(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "jail.local")
 	r := &fakeRunner{failOn: "apt-get install"}
 	f := fail2banFixWith(path, r.isActive, func(string) bool { return false })
-	if _, err := f.Apply(); err == nil {
+	if _, err := f.Apply(noRecord); err == nil {
 		t.Fatal("expected Apply to fail when install fails")
 	}
 }
@@ -133,7 +133,7 @@ func TestFail2banRevertRestoresExistingConfig(t *testing.T) {
 	r := &fakeRunner{installed: true}
 	f := fail2banFixWith(path, r.isActive, func(string) bool { return true })
 
-	data, err := f.Apply()
+	data, err := f.Apply(noRecord)
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
@@ -157,7 +157,7 @@ func TestFail2banRevertWarnDetectsPostApplyDrift(t *testing.T) {
 	r := &fakeRunner{}
 	f := fail2banFixWith(path, r.isActive, func(string) bool { return r.installed })
 
-	data, err := f.Apply()
+	data, err := f.Apply(noRecord)
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
@@ -200,7 +200,7 @@ func TestFail2banRevertWarnAccountsForTrustedCIDR(t *testing.T) {
 	f := fail2banFixWith(path, r.isActive, func(string) bool { return r.installed })
 	f.SetTrust("203.0.113.5/32")
 
-	data, err := f.Apply()
+	data, err := f.Apply(noRecord)
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
@@ -220,7 +220,7 @@ func TestAutoUpdatesFixLifecycle(t *testing.T) {
 		t.Fatalf("pre-apply Check = %v, %v; want false, nil", ok, err)
 	}
 
-	data, err := f.Apply()
+	data, err := f.Apply(noRecord)
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
@@ -253,7 +253,7 @@ func TestAutoUpdatesRevertRestoresExistingConfig(t *testing.T) {
 		t.Fatalf("seed: %v", err)
 	}
 	f := autoUpdatesFixWith(path, (&fakeRunner{}).run, func(string) bool { return true })
-	data, err := f.Apply()
+	data, err := f.Apply(noRecord)
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
@@ -275,7 +275,7 @@ func TestAutoUpdatesRevertWarnDetectsPostApplyDrift(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "20auto-upgrades")
 	f := autoUpdatesFixWith(path, (&fakeRunner{}).run, func(string) bool { return true })
 
-	data, err := f.Apply()
+	data, err := f.Apply(noRecord)
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
@@ -339,7 +339,7 @@ func TestFirewallFixLifecycle(t *testing.T) {
 		t.Fatalf("pre-apply Check = %v, %v; want false, nil", ok, err)
 	}
 
-	data, err := f.Apply()
+	data, err := f.Apply(noRecord)
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
@@ -373,7 +373,7 @@ func TestFirewallApplyAllowsConfiguredSSHDPort(t *testing.T) {
 	outRun := func(string, ...string) (string, error) { return "", errors.New("ufw not running") }
 	f := firewallDefaultDenyFixWith(sshdPath, run, outRun, func(string) bool { return true })
 
-	data, err := f.Apply()
+	data, err := f.Apply(noRecord)
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
@@ -406,7 +406,7 @@ func TestFirewallApplySkipsPortsAlreadyAllowed(t *testing.T) {
 	}
 	f := firewallDefaultDenyFixWith(sshdPath, run, outRun, func(string) bool { return true })
 
-	data, err := f.Apply()
+	data, err := f.Apply(noRecord)
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
@@ -432,7 +432,7 @@ func TestFirewallApplyInstallFailure(t *testing.T) {
 	}
 	outRun := func(string, ...string) (string, error) { return "", nil }
 	f := firewallDefaultDenyFixWith(sshdPath, run, outRun, func(string) bool { return false })
-	if _, err := f.Apply(); err == nil {
+	if _, err := f.Apply(noRecord); err == nil {
 		t.Fatal("expected Apply to fail when install fails")
 	}
 }
@@ -459,7 +459,7 @@ func TestFirewallApplyLateFailureReturnsRevertData(t *testing.T) {
 	}
 	f := firewallDefaultDenyFixWith(sshdPath, run, outRun, func(string) bool { return true })
 
-	data, err := f.Apply()
+	data, err := f.Apply(noRecord)
 	if err == nil {
 		t.Fatal("expected Apply to fail when default-deny fails")
 	}
@@ -504,7 +504,7 @@ func TestFirewallRevertRestoresPriorPolicy(t *testing.T) {
 		return "Status: active\nDefault: allow (incoming), allow (outgoing)\n", nil
 	}
 	f := firewallDefaultDenyFixWith(sshdPath, run, outRun, func(string) bool { return true })
-	data, err := f.Apply()
+	data, err := f.Apply(noRecord)
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
 	}

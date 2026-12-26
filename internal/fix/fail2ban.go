@@ -26,17 +26,36 @@ type fail2banState struct {
 	TrustedCIDR string `json:"trusted_cidr,omitempty"`
 	// LaterCIDRs are the other networks later applies exempted, in order.
 	// Each stays in jail.local, so RevertWarn needs all of them.
-	LaterCIDRs    []string `json:"later_cidrs,omitempty"`
-	PrevConfig    []byte   `json:"prev_config"`
-	WasInstalled  bool     `json:"was_installed"`
-	ConfigExisted bool     `json:"config_existed"`
-	WasActive     bool     `json:"was_active"`
-	WasEnabled    bool     `json:"was_enabled"`
+	LaterCIDRs []string `json:"later_cidrs,omitempty"`
+	// Written is the content the last finished apply wrote to jail.local. State
+	// from before this field existed has none, and it is recomputed.
+	Written []byte `json:"written,omitempty"`
+	// Writing is set while a write of jail.local is pending, and stays set if
+	// apply was killed. Replaced is what the last write replaced.
+	Writing       []byte `json:"writing,omitempty"`
+	Replaced      []byte `json:"replaced,omitempty"`
+	PrevConfig    []byte `json:"prev_config"`
+	WasInstalled  bool   `json:"was_installed"`
+	ConfigExisted bool   `json:"config_existed"`
+	WasActive     bool   `json:"was_active"`
+	WasEnabled    bool   `json:"was_enabled"`
+	// Edited is set when an apply wrote over content that was not themis's.
+	Edited bool `json:"edited,omitempty"`
 }
 
 // mergeFail2banState keeps the first recorded original and adds the network a
 // later Apply exempted. Pure — no I/O.
-func mergeFail2banState(recorded, latest fail2banState) fail2banState {
+func mergeFail2banState(recorded, latest fail2banState) fail2banState { //nolint:gocritic // value semantics for plain data
+	if latest.Replaced != nil && !slices.Contains(fail2banOwnContents(recorded), string(latest.Replaced)) {
+		recorded.Edited = true
+	}
+	if latest.Written != nil {
+		recorded.Written = latest.Written
+	}
+	// Data from before a write, or from a failed one, says nothing about one.
+	if latest.Written != nil || latest.Writing != nil {
+		recorded.Writing, recorded.Replaced = latest.Writing, latest.Replaced
+	}
 	cidr := latest.TrustedCIDR
 	if cidr != "" && cidr != recorded.TrustedCIDR && !slices.Contains(recorded.LaterCIDRs, cidr) {
 		recorded.LaterCIDRs = append(recorded.LaterCIDRs, cidr)
@@ -62,7 +81,9 @@ func fail2banFixWith(path string, run cmdRunner, pkgInstalled pkgChecker) Fix {
 		Warn:        fail2banWarn,
 		SetTrust:    func(cidr string) { trustedCIDR = cidr },
 		Check:       func() (bool, error) { return fail2banCheck(path, run) },
-		Apply:       func() ([]byte, error) { return fail2banApply(path, run, pkgInstalled, trustedCIDR) },
+		Apply: func(record Recorder) ([]byte, error) {
+			return fail2banApply(path, run, pkgInstalled, trustedCIDR, record)
+		},
 		Merge: func(recorded, latest []byte) ([]byte, error) {
 			return mergeState(recorded, latest, mergeFail2banState)
 		},
@@ -91,13 +112,17 @@ func fail2banCheck(path string, run cmdRunner) (bool, error) {
 //
 // The config is read before the install. Every failure after the install
 // returns the revert state with the error.
-func fail2banApply(path string, run cmdRunner, pkgInstalled pkgChecker, trustedCIDR string) ([]byte, error) {
+func fail2banApply(path string, run cmdRunner, pkgInstalled pkgChecker, trustedCIDR string, record Recorder) ([]byte, error) {
 	original, existed, err := ReadFileOrEmpty(path)
 	if err != nil {
 		return nil, err
 	}
 	wasInstalled := pkgInstalled("fail2ban")
 	if !wasInstalled {
+		intent := fail2banState{PrevConfig: original, ConfigExisted: existed}
+		if recordErr := record(fail2banRevertData(intent)); recordErr != nil {
+			return nil, recordErr
+		}
 		if installErr := run("apt-get", "install", "-y", "fail2ban"); installErr != nil {
 			return nil, installErr
 		}
@@ -111,18 +136,27 @@ func fail2banApply(path string, run cmdRunner, pkgInstalled pkgChecker, trustedC
 	}
 	updated := ensureSSHDJail(string(original))
 	updated = ensureIgnoreIP(updated, trustedCIDR)
+	pending := state
+	pending.Writing, pending.Replaced = []byte(updated), original
+	if recordErr := record(fail2banRevertData(pending)); recordErr != nil {
+		if wasInstalled {
+			return nil, recordErr
+		}
+		return fail2banRevertData(state), recordErr
+	}
 	if writeErr := writeFile(path, []byte(updated), 0o644); writeErr != nil {
 		// TrustedCIDR stays empty: it never reached the config.
 		return fail2banRevertData(state), writeErr
 	}
 	state.TrustedCIDR = trustedCIDR
+	state.Written, state.Replaced = []byte(updated), original
 	data, err := json.Marshal(state)
 	if err != nil {
 		return nil, fmt.Errorf("marshaling fail2ban revert state: %w", err)
 	}
 	if enableErr := run("systemctl", "enable", "--now", "fail2ban"); enableErr != nil {
 		// jail.local above already landed on disk, so this failure's revert
-		// data is real and known — return it so recordFailedApply can save
+		// data is real and known — return it so `apply` can save
 		// it and a later rollback can undo the partial mutation.
 		return data, enableErr
 	}
@@ -131,7 +165,7 @@ func fail2banApply(path string, run cmdRunner, pkgInstalled pkgChecker, trustedC
 
 // fail2banRevertData marshals state for a failed config write. A marshal
 // failure only costs the revert data: the caller's error still surfaces.
-func fail2banRevertData(state fail2banState) []byte {
+func fail2banRevertData(state fail2banState) []byte { //nolint:gocritic // value semantics for plain data
 	data, err := json.Marshal(state)
 	if err != nil {
 		return nil
@@ -139,20 +173,41 @@ func fail2banRevertData(state fail2banState) []byte {
 	return data
 }
 
-// fail2banRevertWarn reports whether the config at path has changed since
-// Apply wrote it, by recomputing the exact content Apply produced (from
-// PrevConfig and the trusted CIDRs, the same inputs ensureSSHDJail and
-// ensureIgnoreIP used) and comparing it to what's on disk now.
+// fail2banOwnContents is every content jail.local can hold without an edit by
+// someone else. Pure — no I/O.
+func fail2banOwnContents(state fail2banState) []string { //nolint:gocritic // value semantics for plain data
+	own := []string{string(state.PrevConfig)}
+	if state.Written == nil && state.Writing == nil {
+		expected := ensureIgnoreIP(ensureSSHDJail(string(state.PrevConfig)), state.TrustedCIDR)
+		for _, cidr := range state.LaterCIDRs {
+			expected = ensureIgnoreIP(expected, cidr)
+		}
+		return append(own, expected)
+	}
+	contents := [][]byte{state.Written, state.Writing}
+	if state.Writing != nil {
+		contents = append(contents, state.Replaced)
+	}
+	for _, content := range contents {
+		if content != nil {
+			own = append(own, string(content))
+		}
+	}
+	return own
+}
+
+// fail2banRevertWarn reports whether the config at path holds edits that
+// restoring PrevConfig would discard.
 func fail2banRevertWarn(data []byte, path string) (string, bool, error) {
 	var state fail2banState
 	if err := json.Unmarshal(data, &state); err != nil {
 		return "", false, fmt.Errorf("unmarshaling fail2ban revert state: %w", err)
 	}
-	wantPostApply := ensureIgnoreIP(ensureSSHDJail(string(state.PrevConfig)), state.TrustedCIDR)
-	for _, cidr := range state.LaterCIDRs {
-		wantPostApply = ensureIgnoreIP(wantPostApply, cidr)
+	own := fail2banOwnContents(state)
+	if state.Edited {
+		own = own[:1] // whatever was written since holds the edits
 	}
-	return driftWarning(path, wantPostApply, string(state.PrevConfig))
+	return driftWarning(path, own[len(own)-1], own...)
 }
 
 // fail2banRevert restores the config at path (or removes it if it didn't
