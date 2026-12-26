@@ -369,7 +369,7 @@ func TestIntegrationNginxRedirect(t *testing.T) {
 	requireSystemd(t)
 	requireMutationOptIn(t)
 
-	mustRun(t, "apt-get", "install", "-y", "nginx", "openssl", "curl")
+	mustRun(t, "apt-get", "install", "-y", "nginx", "openssl", "curl", "ca-certificates")
 	mustRun(t, "systemctl", "start", "nginx")
 
 	const (
@@ -379,7 +379,15 @@ func TestIntegrationNginxRedirect(t *testing.T) {
 		link = "/etc/nginx/sites-enabled/themis-rd"
 	)
 	mustRun(t, "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-		"-subj", "/CN=themis-rd.test", "-keyout", key, "-out", cert)
+		"-subj", "/CN=themis-rd.test", "-addext", "subjectAltName=DNS:themis-rd.test", "-keyout", key, "-out", cert)
+	// The fix redirects only for a certificate that chains to a trusted root.
+	const trusted = "/usr/local/share/ca-certificates/themis-rd.crt"
+	mustRun(t, "cp", cert, trusted)
+	mustRun(t, "update-ca-certificates")
+	t.Cleanup(func() {
+		_ = os.Remove(trusted)
+		_ = exec.Command("update-ca-certificates", "--fresh").Run()
+	})
 	conf := "server {\n\tlisten 443 ssl;\n\tserver_name themis-rd.test;\n\tssl_certificate " + cert +
 		";\n\tssl_certificate_key " + key + ";\n}\n" +
 		"server {\n\tlisten 80;\n\tserver_name themis-rd.test themis-plain.test;\n\troot /var/www/html;\n}\n"
@@ -420,6 +428,11 @@ func TestIntegrationNginxRedirect(t *testing.T) {
 	}
 	if got := status("themis-rd.test", "/.well-known/acme-challenge/x"); !strings.HasPrefix(got, "404") {
 		t.Errorf("ACME path = %q, want it served over HTTP", got)
+	}
+	forwarded := mustRun(t, "curl", "-s", "-o", "/dev/null", "-w", "%{http_code}",
+		"-H", "Host: themis-rd.test", "-H", "X-Forwarded-Proto: https", "http://127.0.0.1/a")
+	if forwarded != "404" {
+		t.Errorf("request a proxy received over HTTPS = %q, want no redirect", forwarded)
 	}
 	if got := status("themis-plain.test", "/a"); !strings.HasPrefix(got, "404") {
 		t.Errorf("HTTP-only site = %q, want no redirect", got)

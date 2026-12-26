@@ -112,15 +112,15 @@ func TestNginxRedirectFinding(t *testing.T) {
 		want       []string // parts of the description; nil means no finding
 	}{
 		{"HTTP only", "server { listen 80; server_name a.com; }", nil},
-		{"unredirected", "server { listen 443 ssl; server_name a.com; } server { listen 80; server_name a.com; }", []string{"a.com"}},
-		{"behind proxy", "set_real_ip_from 10.0.0.1; server { listen 80; listen 443 ssl; server_name a.com; }", []string{"a.com", "proxy may be in front"}},
+		{"unredirected", "server { listen 443 ssl; ssl_certificate c; server_name a.com; } server { listen 80; server_name a.com; }", []string{"a.com"}},
+		{"behind proxy", "set_real_ip_from 10.0.0.1; ssl_certificate c; server { listen 80; listen 443 ssl; server_name a.com; }", []string{"a.com", "proxy may be in front"}},
 	}
 	for _, c := range cases {
 		config, err := nginx.Parse("# configuration file /etc/nginx/nginx.conf:\nhttp { " + c.conf + " }")
 		if err != nil {
 			t.Fatal(err)
 		}
-		got := nginxRedirectFinding(config)
+		got := nginxRedirectFinding(nginx.AssessRedirect(config, func([]string, string) error { return nil }))
 		if got == nil {
 			if c.want != nil {
 				t.Errorf("%s: no finding", c.name)
@@ -135,5 +135,15 @@ func TestNginxRedirectFinding(t *testing.T) {
 				t.Errorf("%s: description %q lacks %q", c.name, got.Description, part)
 			}
 		}
+	}
+}
+
+func TestNginxCertFinding(t *testing.T) {
+	if got := nginxCertFinding(nil); got != nil {
+		t.Errorf("finding = %+v, want none", got)
+	}
+	got := nginxCertFinding([]string{"a.com: expired"})
+	if got == nil || !strings.Contains(got.Description, "a.com: expired") {
+		t.Errorf("finding = %+v", got)
 	}
 }

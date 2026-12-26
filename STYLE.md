@@ -57,6 +57,10 @@ return nil, fmt.Errorf("starting daemon: %w", err)
 func newDaemonConfig(...) config.DaemonConfig  // value, not pointer
 ```
 
+**A fix undoes only its own edits.**
+In a file themis does not own, record each edit and reverse only those. Never write back the whole file.
+See [the ADR](./docs/adr/2612261120-fixes-revert-only-their-own-edits.md).
+
 ## Subprocess lifecycle
 
 **Kill before Wait on every exit path.**

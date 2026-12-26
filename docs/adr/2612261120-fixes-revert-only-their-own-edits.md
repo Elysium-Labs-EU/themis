@@ -1,7 +1,7 @@
 # 2612261120. Fixes revert only their own edits
 
 Date: 2026-12-26
-Status: Proposed
+Status: Accepted
 
 ## Context
 

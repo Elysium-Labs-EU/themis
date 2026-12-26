@@ -1,6 +1,7 @@
 package nginx
 
 import (
+	"errors"
 	"regexp"
 	"slices"
 	"strings"
@@ -13,10 +14,12 @@ func assessRedirect(t *testing.T, body string) RedirectReport {
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
-	return AssessRedirect(config)
+	return AssessRedirect(config, goodCert)
 }
 
-const tlsSite = "server { listen 443 ssl; server_name a.com; }\n"
+func goodCert([]string, string) error { return nil }
+
+const tlsSite = "ssl_certificate c.pem;\nserver { listen 443 ssl; server_name a.com; }\n"
 
 func TestAssessRedirectNames(t *testing.T) {
 	tests := []struct {
@@ -49,7 +52,7 @@ func TestAssessRedirectNames(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			report := assessRedirect(t, tt.body+"\n")
+			report := assessRedirect(t, "ssl_certificate c.pem;\n"+tt.body+"\n")
 			var got []string
 			for i := range report.Redirects {
 				got = append(got, report.Redirects[i].Names...)
@@ -93,8 +96,8 @@ func TestRedirectRewrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	report := AssessRedirect(config)
-	got, err := report.Rewrite(file, content)
+	report := AssessRedirect(config, goodCert)
+	got, changes, err := report.Rewrite(file, content)
 	if err != nil {
 		t.Fatalf("Rewrite: %v", err)
 	}
@@ -102,10 +105,16 @@ func TestRedirectRewrite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("rewritten config does not parse: %v\n%s", err, got)
 	}
-	if !AssessRedirect(after).Compliant() {
+	if !AssessRedirect(after, goodCert).Compliant() {
 		t.Errorf("not compliant after rewrite:\n%s", got)
 	}
-	if _, err := report.Rewrite(file, "changed"); err == nil {
+	if proxy := proxySigns(after); len(proxy) != 0 {
+		t.Errorf("our own header check counts as a proxy: %v", proxy)
+	}
+	if undone, err := Undo(got, changes); err != nil || undone != content {
+		t.Errorf("Undo = %q, %v", undone, err)
+	}
+	if _, _, err := report.Rewrite(file, "changed"); err == nil {
 		t.Error("Rewrite of changed content succeeded")
 	}
 }
@@ -113,12 +122,12 @@ func TestRedirectRewrite(t *testing.T) {
 // The pattern is checked with Go's regexp, which lacks the lookahead, so the
 // ACME exclusion is checked as text and by the integration test.
 func TestRedirectBlockPattern(t *testing.T) {
-	block := redirectBlock([]string{"a.com", "www.a.com"})
+	block := redirectBlock([]string{"a.com", "www.a.com"}, 1)
 	const exclusion = `(?!\.well-known/acme-challenge/)`
 	if !strings.Contains(block, exclusion) {
 		t.Fatalf("no ACME exclusion:\n%s", block)
 	}
-	_, pattern, _ := strings.Cut(block, `~ "`)
+	_, pattern, _ := strings.Cut(block, `$themis_https ~ "`)
 	pattern, _, _ = strings.Cut(pattern, `"`)
 	re := regexp.MustCompile(strings.ReplaceAll(pattern, exclusion, ""))
 	for in, want := range map[string]bool{
@@ -136,8 +145,53 @@ func TestRedirectBlockSplitsManyNames(t *testing.T) {
 	for i := range names {
 		names[i] = strings.Repeat("a", 20) + ".com"
 	}
-	block := redirectBlock(names)
+	block := redirectBlock(names, 1)
 	if n := strings.Count(block, "if ($themis_https"); n < 2 {
 		t.Errorf("if blocks = %d, want several", n)
+	}
+}
+
+func TestAssessRedirectCertificate(t *testing.T) {
+	const conf = "# configuration file /etc/nginx/nginx.conf:\nhttp {\n" +
+		"ssl_certificate shared.pem;\n" +
+		"server { listen 443 ssl; server_name a.com; }\n" +
+		"server { listen 443 ssl; server_name b.com; ssl_certificate /own.pem; }\n" +
+		"server { listen 80; server_name a.com b.com; }\n}\n"
+	config, err := Parse(conf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked := map[string][]string{}
+	report := AssessRedirect(config, func(files []string, name string) error {
+		asked[name] = files
+		if name == "b.com" {
+			return errors.New("expired")
+		}
+		return nil
+	})
+	if !slices.Equal(asked["a.com"], []string{"/etc/nginx/shared.pem"}) || !slices.Equal(asked["b.com"], []string{"/own.pem"}) {
+		t.Errorf("certificates asked = %v", asked)
+	}
+	if len(report.Redirects) != 1 || !slices.Equal(report.Redirects[0].Names, []string{"a.com"}) {
+		t.Errorf("redirects = %+v", report.Redirects)
+	}
+	if !slices.Equal(report.Skipped, []string{"b.com: expired"}) {
+		t.Errorf("skipped = %v", report.Skipped)
+	}
+}
+
+func TestUndo(t *testing.T) {
+	changes := []Change{{New: "x (themis#1)\n"}, {Old: "old", New: "new (themis#2)"}}
+	got, err := Undo("a x (themis#1)\nnew (themis#2) b", changes)
+	if err != nil || got != "a old b" {
+		t.Errorf("Undo = %q, %v", got, err)
+	}
+	for _, content := range []string{"", "new (themis#2)", "x (themis#1)\nx (themis#1)\nnew (themis#2)"} {
+		if _, err := Undo(content, changes); !errors.Is(err, ErrChangeNotFound) {
+			t.Errorf("Undo(%q) = %v", content, err)
+		}
+	}
+	if n := nextMark("a (themis#4) (themis#2)"); n != 5 {
+		t.Errorf("nextMark = %d", n)
 	}
 }

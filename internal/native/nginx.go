@@ -20,6 +20,9 @@ const (
 	// nginxUnknownTestID reports that nginx is present but its config could
 	// not be read, so no nginx check ran.
 	nginxUnknownTestID = "THEMIS-NGINX-UNKNOWN"
+	// nginxCertTestID reports sites not redirected because of their
+	// certificate.
+	nginxCertTestID = "THEMIS-NGINX-CERT"
 
 	nginxDumpTimeout = 30 * time.Second
 	maxNginxDump     = 4 << 20 // far above any real config
@@ -34,8 +37,9 @@ func nginxFindings(ctx context.Context, runner commandRunner, fetch httpFetcher)
 		return []audit.Finding{*unknown}
 	}
 	servers := nginx.Servers(config)
+	redirect := nginx.AssessRedirect(config, fix.CertificateCheck())
 	var findings []audit.Finding
-	for _, f := range []*audit.Finding{nginxServersFinding(servers), nginxCSPFinding(servers), nginxTLSFinding(config), nginxRedirectFinding(config)} {
+	for _, f := range []*audit.Finding{nginxServersFinding(servers), nginxCSPFinding(servers), nginxTLSFinding(config), nginxRedirectFinding(redirect), nginxCertFinding(redirect.Skipped)} {
 		if f != nil {
 			findings = append(findings, *f)
 		}
@@ -85,8 +89,7 @@ func nginxTLSFinding(config []nginx.Directive) *audit.Finding {
 
 // nginxRedirectFinding reports THEMIS-NGINX-REDIRECT when a site served over
 // HTTPS still answers over plain HTTP. Pure — no I/O.
-func nginxRedirectFinding(config []nginx.Directive) *audit.Finding {
-	report := nginx.AssessRedirect(config)
+func nginxRedirectFinding(report nginx.RedirectReport) *audit.Finding {
 	if report.Compliant() {
 		return nil
 	}
@@ -106,6 +109,23 @@ func nginxRedirectFinding(config []nginx.Directive) *audit.Finding {
 		Description: description,
 		Details:     list,
 		Solution:    "-",
+		Kind:        "suggestion",
+		Source:      "themis",
+	}
+}
+
+// nginxCertFinding reports the sites left without a redirect because their
+// certificate is not good. Pure — no I/O.
+func nginxCertFinding(skipped []string) *audit.Finding {
+	if len(skipped) == 0 {
+		return nil
+	}
+	list := printable(strings.Join(skipped, "; "), 2*maxSiteEntry)
+	return &audit.Finding{
+		TestID:      nginxCertTestID,
+		Description: "no HTTP to HTTPS redirect for sites whose certificate is not good: " + list,
+		Details:     list,
+		Solution:    "install a certificate that covers the name, is not expired and chains to a trusted root",
 		Kind:        "suggestion",
 		Source:      "themis",
 	}

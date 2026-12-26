@@ -216,7 +216,7 @@ func TestNginxTLSSharedSnippetSkipped(t *testing.T) {
 	}
 }
 
-// A second apply must not lose the originals the first one recorded.
+// A second apply must not lose what the first one recorded.
 func TestNginxTLSMergeKeepsOriginals(t *testing.T) {
 	f := newFakeNginx(t)
 	fx := f.fix()
@@ -239,13 +239,12 @@ func TestNginxTLSMergeKeepsOriginals(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Merge: %v", err)
 	}
-	if _, detected, err := fx.RevertWarn(merged); err != nil || !detected {
-		t.Errorf("RevertWarn = %v, %v; want the edit between applies reported", detected, err)
-	}
+	assertRevertWarn(t, fx, merged, false)
 	if err := fx.Revert(merged); err != nil {
 		t.Fatalf("Revert: %v", err)
 	}
-	f.assertOriginal(t)
+	assertContent(t, f.site, fakeSite+"server { listen 444 ssl; ssl_protocols TLSv1; }\n")
+	assertContent(t, f.main, fakeMain)
 }
 
 // One file included in http and stream under two symlink names is still shared.
