@@ -53,6 +53,15 @@ func stubRunner(t *testing.T, results map[string]stubResult) commandRunner {
 	}
 }
 
+// stubFiles returns a fileReader backed by files, keyed by path. A path
+// missing from files reads as a file that does not exist.
+func stubFiles(files map[string]string) fileReader {
+	return func(path string) ([]byte, bool, error) {
+		content, ok := files[path]
+		return []byte(content), ok, nil
+	}
+}
+
 func TestRunCmdOutputRunsRealBinary(t *testing.T) {
 	// "echo" is a standard coreutils binary present at /bin or /usr/bin
 	// on any Linux or macOS dev/CI box — exercises the real
@@ -122,10 +131,8 @@ func TestPackageInstalled(t *testing.T) {
 }
 
 func TestRunCombinesBothFindings(t *testing.T) {
-	// fail2banJailLocalPath and unattendedUpgradesConfigPath are fixed
-	// absolute host paths that don't exist on a dev/CI box, so both
-	// finding constructors deterministically fall through to their
-	// "active/installed but unconfigured" branch below.
+	// No config files exist, so both finding constructors fall through to
+	// their "active/installed but unconfigured" branch.
 	runner := stubRunner(t, map[string]stubResult{
 		"nginx":              {err: binpath.ErrNotFound},
 		"systemctl":          {err: nil},
@@ -133,7 +140,7 @@ func TestRunCombinesBothFindings(t *testing.T) {
 		"unattended-upgrade": {out: "Allowed origins are: x\nNo packages found that can be upgraded unattended"},
 	})
 
-	findings, err := run(context.Background(), runner, nil)
+	findings, err := run(context.Background(), runner, nil, stubFiles(nil))
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -156,7 +163,7 @@ func TestRunInactiveAndNotInstalled(t *testing.T) {
 		"dpkg-query": {err: boom},
 	})
 
-	findings, err := run(context.Background(), runner, nil)
+	findings, err := run(context.Background(), runner, nil, stubFiles(nil))
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}

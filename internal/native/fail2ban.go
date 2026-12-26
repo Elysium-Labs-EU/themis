@@ -16,12 +16,12 @@ const fail2banJailLocalPath = "/etc/fail2ban/jail.local"
 // the same three conditions, so checkreport.Build pairs them
 // automatically. Returns nil when the check is satisfied — findings
 // represent problems, not passing checks.
-func fail2banFinding(ctx context.Context, runner commandRunner) (*audit.Finding, error) {
+func fail2banFinding(ctx context.Context, runner commandRunner, readFile fileReader) (*audit.Finding, error) {
 	active := runCmd(ctx, runner, "systemctl", "is-active", "--quiet", "fail2ban") == nil
 
 	var jailEnabled, banactionScoped bool
 	if active {
-		content, existed, err := fix.ReadFileOrEmpty(fail2banJailLocalPath)
+		content, existed, err := readFile(fail2banJailLocalPath)
 		if err != nil {
 			return nil, err
 		}

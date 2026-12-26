@@ -126,6 +126,7 @@ func TestApiCheckCmdRunESucceedsAndEmitsValidJSON(t *testing.T) {
 		t.Fatalf("writing config: %v", err)
 	}
 	t.Setenv(config.EnvVar, path)
+	withStubbedChecks(t)
 
 	stdout, stderr, err := runAPICheck(t)
 	if err != nil {

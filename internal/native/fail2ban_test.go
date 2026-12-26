@@ -36,24 +36,33 @@ func TestFail2banDecision(t *testing.T) {
 }
 
 func TestFail2banFinding(t *testing.T) {
-	// fail2banJailLocalPath is a fixed absolute host path that doesn't
-	// exist on a dev/CI box, so the active branch deterministically
-	// falls through to "no enabled sshd jail".
+	active := stubResult{}
 	cases := []struct {
+		files           map[string]string
 		name            string
 		systemctl       stubResult
-		wantDescription string
+		wantDescription string // empty means no finding
 	}{
-		{"fail2ban inactive", stubResult{err: errors.New("inactive")}, "fail2ban is not installed or not active"},
-		{"fail2ban active but unconfigured host", stubResult{err: nil}, "fail2ban is active but has no enabled sshd jail"},
+		{name: "inactive", systemctl: stubResult{err: errors.New("inactive")}, wantDescription: "fail2ban is not installed or not active"},
+		{name: "active without jail.local", systemctl: active, wantDescription: "fail2ban is active but has no enabled sshd jail"},
+		{
+			name: "active with configured jail", systemctl: active,
+			files: map[string]string{fail2banJailLocalPath: "[sshd]\nenabled = true\nbanaction = iptables-multiport\n"},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			runner := stubRunner(t, map[string]stubResult{"systemctl": tc.systemctl})
 
-			f, err := fail2banFinding(context.Background(), runner)
+			f, err := fail2banFinding(context.Background(), runner, stubFiles(tc.files))
 			if err != nil {
 				t.Fatalf("fail2banFinding: %v", err)
+			}
+			if tc.wantDescription == "" {
+				if f != nil {
+					t.Fatalf("finding = %+v, want none", f)
+				}
+				return
 			}
 			if f == nil {
 				t.Fatal("expected a finding")
@@ -65,5 +74,15 @@ func TestFail2banFinding(t *testing.T) {
 				t.Errorf("Description = %q, want %q", f.Description, tc.wantDescription)
 			}
 		})
+	}
+}
+
+func TestFail2banFindingReadError(t *testing.T) {
+	boom := errors.New("boom")
+	runner := stubRunner(t, map[string]stubResult{"systemctl": {}})
+	readFile := func(string) ([]byte, bool, error) { return nil, false, boom }
+
+	if _, err := fail2banFinding(context.Background(), runner, readFile); !errors.Is(err, boom) {
+		t.Errorf("err = %v, want %v", err, boom)
 	}
 }
