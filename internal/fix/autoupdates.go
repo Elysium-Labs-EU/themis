@@ -8,7 +8,11 @@ import (
 const autoUpgradesConfigPath = "/etc/apt/apt.conf.d/20auto-upgrades"
 
 type autoUpdatesState struct {
-	PrevConfig    []byte `json:"prev_config"`
+	PrevConfig []byte `json:"prev_config"`
+	// BaseConfig is the content Apply added its directives to. It differs
+	// from PrevConfig when installing the package created the file. A
+	// state.json from before this field existed has none.
+	BaseConfig    []byte `json:"base_config,omitempty"`
 	WasInstalled  bool   `json:"was_installed"`
 	ConfigExisted bool   `json:"config_existed"`
 }
@@ -50,27 +54,44 @@ func autoUpdatesCheck(path string, pkgInstalled pkgChecker) (bool, error) {
 
 // autoUpdatesApply installs unattended-upgrades if needed, sets the periodic
 // directives in the config at path, and returns the JSON revert state.
+//
+// The original config is read before the install, which may create the file.
+// Every failure after the install returns the revert state with the error.
 func autoUpdatesApply(path string, run cmdRunner, pkgInstalled pkgChecker) ([]byte, error) {
-	wasInstalled := pkgInstalled("unattended-upgrades")
-	if !wasInstalled {
-		if err := run("apt-get", "install", "-y", "unattended-upgrades"); err != nil {
-			return nil, err
-		}
-	}
 	original, existed, err := ReadFileOrEmpty(path)
 	if err != nil {
 		return nil, err
 	}
-	updated := buildAutoUpdatesConfig(string(original))
-	if writeErr := writeFile(path, []byte(updated), 0o644); writeErr != nil {
-		return nil, writeErr
+	state := autoUpdatesState{WasInstalled: pkgInstalled("unattended-upgrades"), PrevConfig: original, ConfigExisted: existed}
+	if !state.WasInstalled {
+		if installErr := run("apt-get", "install", "-y", "unattended-upgrades"); installErr != nil {
+			return nil, installErr
+		}
 	}
-	state := autoUpdatesState{WasInstalled: wasInstalled, PrevConfig: original, ConfigExisted: existed}
+	base, _, err := ReadFileOrEmpty(path)
+	if err != nil {
+		return autoUpdatesRevertData(state), err
+	}
+	state.BaseConfig = base
+	if writeErr := writeFile(path, []byte(buildAutoUpdatesConfig(string(base))), 0o644); writeErr != nil {
+		return autoUpdatesRevertData(state), writeErr
+	}
 	data, err := json.Marshal(state)
 	if err != nil {
 		return nil, fmt.Errorf("marshaling auto-updates revert state: %w", err)
 	}
 	return data, nil
+}
+
+// autoUpdatesRevertData marshals state for a failure after the install. A
+// marshal failure only costs the revert data: the caller's error still
+// surfaces.
+func autoUpdatesRevertData(state autoUpdatesState) []byte {
+	data, err := json.Marshal(state)
+	if err != nil {
+		return nil
+	}
+	return data
 }
 
 // buildAutoUpdatesConfig renders the periodic directives onto original,
@@ -83,13 +104,17 @@ func buildAutoUpdatesConfig(original string) string {
 
 // autoUpdatesRevertWarn reports whether the config at path has changed
 // since Apply wrote it, by recomputing the exact content Apply produced
-// from PrevConfig and comparing it to what's on disk now.
+// from BaseConfig and comparing it to what's on disk now.
 func autoUpdatesRevertWarn(data []byte, path string) (string, bool, error) {
 	var state autoUpdatesState
 	if err := json.Unmarshal(data, &state); err != nil {
 		return "", false, fmt.Errorf("unmarshaling auto-updates revert state: %w", err)
 	}
-	return driftWarning(path, buildAutoUpdatesConfig(string(state.PrevConfig)))
+	base := state.BaseConfig
+	if base == nil {
+		base = state.PrevConfig
+	}
+	return driftWarning(path, buildAutoUpdatesConfig(string(base)), string(base))
 }
 
 // autoUpdatesRevert restores the config at path (or removes it if it didn't
