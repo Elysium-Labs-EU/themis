@@ -58,24 +58,34 @@ func nginxTLSFixWith(outRun outputRunner, run cmdRunner) Fix {
 	}
 }
 
-// assessNginxTLS reads the effective config with `nginx -T`. A host without
-// nginx has nothing to change.
+// assessNginxTLS reads the effective config. A host without nginx has
+// nothing to change.
 func assessNginxTLS(outRun outputRunner) (nginx.TLSReport, error) {
+	config, err := readNginxTree(outRun)
+	if err != nil {
+		return nginx.TLSReport{}, err
+	}
+	return nginx.AssessTLS(config), nil
+}
+
+// readNginxTree reads the effective config with `nginx -T`. It returns no
+// config on a host without nginx.
+func readNginxTree(outRun outputRunner) ([]nginx.Directive, error) {
 	out, err := outRun("nginx", "-T")
 	if errors.Is(err, binpath.ErrNotFound) {
-		return nginx.TLSReport{}, nil
+		return nil, nil
 	}
 	if err != nil {
-		return nginx.TLSReport{}, fmt.Errorf("nginx -T: %w: %s", err, strings.TrimSpace(out))
+		return nil, fmt.Errorf("nginx -T: %w: %s", err, strings.TrimSpace(out))
 	}
 	config, err := nginx.Parse(out)
 	if err != nil {
-		return nginx.TLSReport{}, err
+		return nil, err
 	}
 	// sites-enabled entries and snippets are often symlinks. Resolving them
 	// shows when two names are one file.
 	nginx.RenameFiles(config, resolvedPath)
-	return nginx.AssessTLS(config), nil
+	return config, nil
 }
 
 // resolvedPath follows symlinks. A path that cannot be resolved is returned

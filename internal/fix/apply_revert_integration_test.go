@@ -361,3 +361,78 @@ func TestIntegrationNginxTLS(t *testing.T) {
 		}
 	}
 }
+
+// TestIntegrationNginxRedirect drives the fix against a real nginx, and
+// verifies with real requests.
+func TestIntegrationNginxRedirect(t *testing.T) {
+	requireApt(t)
+	requireSystemd(t)
+	requireMutationOptIn(t)
+
+	mustRun(t, "apt-get", "install", "-y", "nginx", "openssl", "curl")
+	mustRun(t, "systemctl", "start", "nginx")
+
+	const (
+		cert = "/etc/nginx/themis-rd.crt"
+		key  = "/etc/nginx/themis-rd.key"
+		site = "/etc/nginx/sites-available/themis-rd"
+		link = "/etc/nginx/sites-enabled/themis-rd"
+	)
+	mustRun(t, "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+		"-subj", "/CN=themis-rd.test", "-keyout", key, "-out", cert)
+	conf := "server {\n\tlisten 443 ssl;\n\tserver_name themis-rd.test;\n\tssl_certificate " + cert +
+		";\n\tssl_certificate_key " + key + ";\n}\n" +
+		"server {\n\tlisten 80;\n\tserver_name themis-rd.test themis-plain.test;\n\troot /var/www/html;\n}\n"
+	if err := os.WriteFile(site, []byte(conf), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(link)
+	if err := os.Symlink(site, link); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		for _, p := range []string{link, site, cert, key} {
+			_ = os.Remove(p)
+		}
+		_ = exec.Command("systemctl", "reload", "nginx").Run()
+	})
+	mustRun(t, "systemctl", "reload", "nginx")
+
+	status := func(host, path string) string {
+		return mustRun(t, "curl", "-s", "-o", "/dev/null", "-w", "%{http_code} %{redirect_url}",
+			"-H", "Host: "+host, "http://127.0.0.1"+path)
+	}
+
+	fx := nginxRedirectFix()
+	data, err := fx.Apply()
+	t.Cleanup(func() {
+		if data != nil {
+			_ = fx.Revert(data)
+		}
+	})
+	if err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	// A reload is asynchronous: old workers keep answering for a moment.
+	time.Sleep(time.Second)
+	if got, want := status("themis-rd.test", "/a?b=1"), "301 https://themis-rd.test/a?b=1"; got != want {
+		t.Errorf("HTTPS site = %q, want %q", got, want)
+	}
+	if got := status("themis-rd.test", "/.well-known/acme-challenge/x"); !strings.HasPrefix(got, "404") {
+		t.Errorf("ACME path = %q, want it served over HTTP", got)
+	}
+	if got := status("themis-plain.test", "/a"); !strings.HasPrefix(got, "404") {
+		t.Errorf("HTTP-only site = %q, want no redirect", got)
+	}
+	if ok, err := fx.Check(); err != nil || !ok {
+		t.Errorf("Check after apply = %v, %v", ok, err)
+	}
+
+	if err := fx.Revert(data); err != nil {
+		t.Fatalf("Revert: %v", err)
+	}
+	data = nil
+	if got, err := os.ReadFile(site); err != nil || string(got) != conf {
+		t.Errorf("%s not restored: %v\n%s", site, err, got)
+	}
+}

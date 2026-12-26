@@ -35,7 +35,7 @@ func nginxFindings(ctx context.Context, runner commandRunner, fetch httpFetcher)
 	}
 	servers := nginx.Servers(config)
 	var findings []audit.Finding
-	for _, f := range []*audit.Finding{nginxServersFinding(servers), nginxCSPFinding(servers), nginxTLSFinding(config)} {
+	for _, f := range []*audit.Finding{nginxServersFinding(servers), nginxCSPFinding(servers), nginxTLSFinding(config), nginxRedirectFinding(config)} {
 		if f != nil {
 			findings = append(findings, *f)
 		}
@@ -77,6 +77,34 @@ func nginxTLSFinding(config []nginx.Directive) *audit.Finding {
 		TestID:      fix.NginxTLSTestID,
 		Description: "nginx does not restrict TLS to 1.2/1.3 with modern ciphers",
 		Details:     "-",
+		Solution:    "-",
+		Kind:        "suggestion",
+		Source:      "themis",
+	}
+}
+
+// nginxRedirectFinding reports THEMIS-NGINX-REDIRECT when a site served over
+// HTTPS still answers over plain HTTP. Pure — no I/O.
+func nginxRedirectFinding(config []nginx.Directive) *audit.Finding {
+	report := nginx.AssessRedirect(config)
+	if report.Compliant() {
+		return nil
+	}
+	var names []string
+	for i := range report.Redirects {
+		for _, n := range report.Redirects[i].Names {
+			names = appendNew(names, n)
+		}
+	}
+	list := printable(strings.Join(names, ", "), maxSiteEntry)
+	description := "nginx serves these HTTPS sites over plain HTTP without redirecting: " + list
+	if len(report.Proxy) > 0 {
+		description += " (a TLS-terminating proxy may be in front: " + strings.Join(report.Proxy, ", ") + ")"
+	}
+	return &audit.Finding{
+		TestID:      fix.NginxRedirectTestID,
+		Description: description,
+		Details:     list,
 		Solution:    "-",
 		Kind:        "suggestion",
 		Source:      "themis",
