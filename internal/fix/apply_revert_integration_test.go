@@ -4,6 +4,7 @@ package fix
 
 import (
 	"bytes"
+	"crypto/x509"
 	"net/http"
 	"os"
 	"os/exec"
@@ -12,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Elysium-Labs-EU/themis/internal/tlscert"
 )
 
 // Integration tests here drive each host-mutating Fix's real Apply then
@@ -561,24 +564,17 @@ func TestIntegrationNginxHSTS(t *testing.T) {
 	requireSystemd(t)
 	requireMutationOptIn(t)
 
-	mustRun(t, "apt-get", "install", "-y", "nginx", "openssl", "curl", "ca-certificates")
+	mustRun(t, "apt-get", "install", "-y", "nginx", "openssl", "curl")
 	mustRun(t, "systemctl", "start", "nginx")
 
 	const (
-		cert    = "/etc/nginx/themis-hs.crt"
-		key     = "/etc/nginx/themis-hs.key"
-		site    = "/etc/nginx/sites-available/themis-hs"
-		link    = "/etc/nginx/sites-enabled/themis-hs"
-		trusted = "/usr/local/share/ca-certificates/themis-hs.crt"
+		cert = "/etc/nginx/themis-hs.crt"
+		key  = "/etc/nginx/themis-hs.key"
+		site = "/etc/nginx/sites-available/themis-hs"
+		link = "/etc/nginx/sites-enabled/themis-hs"
 	)
 	mustRun(t, "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
 		"-subj", "/CN=themis-hs.test", "-addext", "subjectAltName=DNS:themis-hs.test", "-keyout", key, "-out", cert)
-	mustRun(t, "cp", cert, trusted)
-	mustRun(t, "update-ca-certificates")
-	t.Cleanup(func() {
-		_ = os.Remove(trusted)
-		_ = exec.Command("update-ca-certificates", "--fresh").Run()
-	})
 	conf := "server {\n\tlisten 443 ssl;\n\tserver_name themis-hs.test;\n\tssl_certificate " + cert +
 		";\n\tssl_certificate_key " + key + ";\n" +
 		"\tlocation /static { add_header Cache-Control no-store; return 200 ok; }\n" +
@@ -604,7 +600,19 @@ func TestIntegrationNginxHSTS(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	fx := nginxHSTSFix()
+	// Go loads the system roots once per process, and an earlier test has done
+	// that already. So the certificate is passed as its own root.
+	pem, err := os.ReadFile(cert)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(pem) {
+		t.Fatal("cannot parse the certificate")
+	}
+	fx := nginxHSTSFixWith(runCmdOutput, runCmd, func(files []string, name string) error {
+		return tlscert.Check(files, name, time.Now(), roots)
+	})
 	data, err := fx.Apply()
 	t.Cleanup(func() {
 		if data != nil {
@@ -614,6 +622,9 @@ func TestIntegrationNginxHSTS(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
+	if data == nil {
+		t.Fatal("Apply changed nothing")
+	}
 	if again, againErr := fx.Apply(); againErr != nil || again != nil {
 		t.Errorf("second Apply = %q, %v; want no change", again, againErr)
 	}
@@ -621,7 +632,7 @@ func TestIntegrationNginxHSTS(t *testing.T) {
 	time.Sleep(time.Second)
 
 	sts := func(url string) []string {
-		out := mustRun(t, "curl", "-s", "-D", "-", "-o", "/dev/null",
+		out := mustRun(t, "curl", "-s", "-D", "-", "-o", "/dev/null", "--cacert", cert,
 			"--resolve", "themis-hs.test:443:127.0.0.1", "--resolve", "themis-hs.test:80:127.0.0.1", url)
 		var values []string
 		for line := range strings.SplitSeq(out, "\n") {
