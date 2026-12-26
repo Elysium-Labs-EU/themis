@@ -76,7 +76,7 @@ func TestSysctlFixAtLifecycleWhenFileMissing(t *testing.T) {
 		t.Fatal("expected unsatisfied before Apply")
 	}
 
-	revertData, err := f.Apply()
+	revertData, err := f.Apply(noRecord)
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
@@ -106,7 +106,7 @@ func TestSysctlFixAtLifecycleWhenFilePreexisted(t *testing.T) {
 	kernel := newFakeSysctlKernel()
 	f := sysctlFixAt(path, kernel.outRun, kernel.run, func() error { return nil })
 
-	revertData, err := f.Apply()
+	revertData, err := f.Apply(noRecord)
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
@@ -131,7 +131,7 @@ func TestSysctlFixAtRevertWarnDetectsPostApplyDrift(t *testing.T) {
 	kernel := newFakeSysctlKernel()
 	f := sysctlFixAt(path, kernel.outRun, kernel.run, func() error { return kernel.reloadFrom(path) })
 
-	revertData, err := f.Apply()
+	revertData, err := f.Apply(noRecord)
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
@@ -182,7 +182,7 @@ func TestSysctlFixAtCheckDetectsLiveDrift(t *testing.T) {
 	kernel := newFakeSysctlKernel()
 	f := sysctlFixAt(path, kernel.outRun, kernel.run, func() error { return kernel.reloadFrom(path) })
 
-	if _, err := f.Apply(); err != nil {
+	if _, err := f.Apply(noRecord); err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
 	satisfied, err := f.Check()
@@ -226,7 +226,7 @@ func TestSysctlApplyLateFailureReturnsRevertData(t *testing.T) {
 	}
 	f := sysctlFixAt(path, kernel.outRun, kernel.run, reload)
 
-	revertData, err := f.Apply()
+	revertData, err := f.Apply(noRecord)
 	if err == nil {
 		t.Fatal("expected Apply to fail when reload fails")
 	}
@@ -268,7 +268,7 @@ func TestSysctlFixAtRevertRestoresLiveKernelValues(t *testing.T) {
 
 	f := sysctlFixAt(path, kernel.outRun, kernel.run, func() error { return kernel.reloadFrom(path) })
 
-	revertData, err := f.Apply()
+	revertData, err := f.Apply(noRecord)
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
 	}

@@ -38,11 +38,15 @@ type sysctlState struct {
 	FileContent []byte     `json:"file_content"`
 	PrevValues  []sysctlKV `json:"prev_values"`
 	FileExisted bool       `json:"file_existed"`
+	// Pending is set while the write of the drop-in is pending, and stays set if
+	// apply was killed.
+	Pending bool `json:"pending,omitempty"`
 }
 
 // mergeSysctlState keeps the first recorded original. A key a later Apply
 // captured for the first time (the hardened set grew) is added. Pure — no I/O.
 func mergeSysctlState(recorded, latest sysctlState) sysctlState {
+	recorded.Pending = latest.Pending
 	for _, kv := range latest.PrevValues {
 		if !slices.ContainsFunc(recorded.PrevValues, func(r sysctlKV) bool { return r.Key == kv.Key }) {
 			recorded.PrevValues = append(recorded.PrevValues, kv)
@@ -74,14 +78,14 @@ func sysctlFixAt(path string, outRun outputRunner, run cmdRunner, reload func() 
 		Check: func() (bool, error) {
 			return sysctlCheck(path, desired, desiredKV, outRun)
 		},
-		Apply: func() ([]byte, error) {
-			return sysctlApply(path, desired, keys, outRun, reload)
+		Apply: func(record Recorder) ([]byte, error) {
+			return sysctlApply(path, desired, keys, outRun, reload, record)
 		},
 		Merge: func(recorded, latest []byte) ([]byte, error) {
 			return mergeState(recorded, latest, mergeSysctlState)
 		},
-		RevertWarn: func([]byte) (string, bool, error) {
-			return driftWarning(path, desired)
+		RevertWarn: func(data []byte) (string, bool, error) {
+			return sysctlRevertWarn(data, path, desired)
 		},
 		Revert: func(data []byte) error {
 			return sysctlRevert(path, data, run, reload)
@@ -114,7 +118,7 @@ func sysctlCheck(path, desired string, desiredKV []sysctlKV, outRun outputRunner
 // sysctlApply captures the prior file content and live values for every key,
 // writes the drop-in file, reloads sysctl, and returns the captured state
 // JSON-encoded for Revert.
-func sysctlApply(path, desired string, keys []string, outRun outputRunner, reload func() error) ([]byte, error) {
+func sysctlApply(path, desired string, keys []string, outRun outputRunner, reload func() error, record Recorder) ([]byte, error) {
 	content, existed, readErr := ReadFileOrEmpty(path)
 	if readErr != nil {
 		return nil, readErr
@@ -127,20 +131,43 @@ func sysctlApply(path, desired string, keys []string, outRun outputRunner, reloa
 		}
 		prevValues = append(prevValues, sysctlKV{Key: key, Value: strings.TrimSpace(val)})
 	}
-	if writeErr := writeFile(path, []byte(desired), 0o644); writeErr != nil {
-		return nil, writeErr
-	}
-	data, err := json.Marshal(sysctlState{FileContent: content, PrevValues: prevValues, FileExisted: existed})
+	state := sysctlState{FileContent: content, PrevValues: prevValues, FileExisted: existed, Pending: true}
+	pending, err := json.Marshal(state)
 	if err != nil {
 		return nil, fmt.Errorf("marshaling sysctl revert state: %w", err)
 	}
+	state.Pending = false
+	data, err := json.Marshal(state)
+	if err != nil {
+		return nil, fmt.Errorf("marshaling sysctl revert state: %w", err)
+	}
+	if recordErr := record(pending); recordErr != nil {
+		return nil, recordErr
+	}
+	if writeErr := writeFile(path, []byte(desired), 0o644); writeErr != nil {
+		return nil, writeErr
+	}
 	if reloadErr := reload(); reloadErr != nil {
 		// The drop-in write above already landed on disk, so this failure's
-		// revert data is real and known — return it so recordFailedApply
+		// revert data is real and known — return it so `apply`
 		// can save it and a later rollback can undo the partial mutation.
 		return data, reloadErr
 	}
 	return data, nil
+}
+
+// sysctlRevertWarn reports whether the drop-in file holds something themis did
+// not write. While the write is pending, the content from before apply is not
+// drift.
+func sysctlRevertWarn(data []byte, path, desired string) (string, bool, error) {
+	var state sysctlState
+	if err := json.Unmarshal(data, &state); err != nil {
+		return "", false, fmt.Errorf("unmarshaling sysctl revert state: %w", err)
+	}
+	if state.Pending {
+		return driftWarning(path, desired, string(state.FileContent))
+	}
+	return driftWarning(path, desired)
 }
 
 // sysctlRevert restores the drop-in file (or removes it if it didn't exist

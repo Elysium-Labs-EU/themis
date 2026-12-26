@@ -39,7 +39,9 @@ func nginxRedirectFixWith(outRun outputRunner, run cmdRunner, check nginx.CertCh
 			}
 			return "", false, nil
 		},
-		Apply:      func() ([]byte, error) { return nginxRedirectApply(outRun, run, check) },
+		Apply: func(record Recorder) ([]byte, error) {
+			return nginxRedirectApply(outRun, run, check, record)
+		},
 		Merge:      mergeNginxFiles,
 		RevertWarn: nginxRevertWarn,
 		Revert:     func(data []byte) error { return nginxRevert(data, run) },
@@ -66,10 +68,10 @@ func assessNginxRedirect(outRun outputRunner, check nginx.CertCheck) (nginx.Redi
 
 // nginxRedirectApply does not look at the proxy signs: `apply` stops at Warn,
 // and reaches this only with --force.
-func nginxRedirectApply(outRun outputRunner, run cmdRunner, check nginx.CertCheck) ([]byte, error) {
+func nginxRedirectApply(outRun outputRunner, run cmdRunner, check nginx.CertCheck, record Recorder) ([]byte, error) {
 	report, err := assessNginxRedirect(outRun, check)
 	if err != nil {
 		return nil, err
 	}
-	return rewriteNginxFiles(report.Files(), report.Rewrite, run)
+	return rewriteNginxFiles(report.Files(), report.Rewrite, run, record)
 }

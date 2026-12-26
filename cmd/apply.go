@@ -33,12 +33,8 @@ const (
 )
 
 // runApply applies every unsatisfied planned fix and persists rollback
-// state to statePath. State is saved after every single successful Apply
-// — not just once at the end of the loop — so a `kill -9` or SIGINT that
-// lands mid-loop can, at worst, lose the one fix currently in flight
-// rather than every fix already applied. kill -9 can't be trapped by a
-// signal handler, so incremental durability of already-succeeded work is
-// the only way to make that case safe.
+// state to statePath. kill -9 can't be trapped by a signal handler, so each
+// fix's revert data is saved before the fix changes the host, not after.
 //
 // A single fix failing (e.g. a Debian-specific fix shelling out to a
 // binary that doesn't exist on this platform) does not abort the run:
@@ -130,58 +126,89 @@ func checkApplyWarn(cmd *cobra.Command, warn func() (string, bool, error), testI
 	return outcomeSkipped, false
 }
 
-// applyAndSave calls apply (a Fix's Apply field) and persists the resulting
-// revert data (partial or complete) to statePath, printing progress the
-// same way runApply always has.
-func applyAndSave(cmd *cobra.Command, statePath string, apply func() ([]byte, error), p PlannedFix, snap *state.Snapshot) (applyOutcome, error) {
-	revertData, applyErr := apply()
-	if applyErr != nil {
-		return recordFailedApply(cmd, statePath, p.TestID, applyErr, revertData, snap)
+// applyAndSave calls apply (a Fix's Apply field) and persists its revert data
+// to statePath. What the fix records is saved before it changes the host, so a
+// killed run can still be rolled back.
+func applyAndSave(cmd *cobra.Command, statePath string, apply func(fix.Recorder) ([]byte, error), p PlannedFix, snap *state.Snapshot) (applyOutcome, error) {
+	prior := snap.Entries
+	var recorded bool
+	var recordErr error
+	record := func(revertData []byte) error {
+		recordErr = saveRevertData(statePath, snap, prior, p.TestID, revertData)
+		recorded = recorded || recordErr == nil
+		return recordErr
 	}
-	if err := recordRevertData(snap, p.TestID, revertData); err != nil {
+
+	revertData, applyErr := apply(record)
+	switch {
+	case recordErr != nil:
+		return outcomeFailed, fmt.Errorf("applying %s: %w", p.TestID, errors.Join(applyErr, recordErr))
+	case applyErr != nil && revertData == nil:
+		// The fix left nothing to undo, so what it recorded goes again.
+		if recorded {
+			snap.Entries = prior
+			if err := saveOrClear(statePath, *snap); err != nil {
+				return outcomeFailed, fmt.Errorf("applying %s: %w (%w)", p.TestID, applyErr, err)
+			}
+		}
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  %s %s — %s\n", ui.FixLabel("[failed]", ui.StatusFailed), ui.TextBold.Render(p.TestID), applyErr)
+		return outcomeFailed, nil
+	}
+
+	if err := saveRevertData(statePath, snap, prior, p.TestID, revertData); err != nil {
+		if applyErr != nil {
+			return outcomeFailed, fmt.Errorf("applying %s: %w (%w)", p.TestID, applyErr, err)
+		}
 		return outcomeFailed, fmt.Errorf("applying %s: succeeded but %w", p.TestID, err)
 	}
-	if saveErr := state.Save(statePath, *snap); saveErr != nil {
-		return outcomeFailed, fmt.Errorf("applying %s: succeeded but failed to save rollback state: %w", p.TestID, saveErr)
+	if applyErr != nil {
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  %s %s — %s (partial mutation recorded and revertible; rollback state saved to %s)\n", ui.FixLabel("[failed]", ui.StatusFailed), ui.TextBold.Render(p.TestID), applyErr, statePath)
+		return outcomeFailed, nil
 	}
 	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  %s %s — %s\n", ui.FixLabel("[applied]", ui.StatusChanged), ui.TextBold.Render(p.TestID), p.Description)
 	return outcomeApplied, nil
 }
 
-// recordFailedApply reports a failed f.Apply call. Some Fix implementations
-// write their target file and then fail at a later step (e.g. a service
-// reload): that write is real and already on disk, so a Fix.Apply() that
-// knows this may return non-nil revertData alongside the error. Record it
-// exactly like a successful entry so state.json — and a later rollback —
-// knows about the partial mutation instead of losing all trace of it.
-func recordFailedApply(cmd *cobra.Command, statePath, testID string, applyErr error, revertData []byte, snap *state.Snapshot) (applyOutcome, error) {
-	if revertData == nil {
-		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  %s %s — %s\n", ui.FixLabel("[failed]", ui.StatusFailed), ui.TextBold.Render(testID), applyErr)
-		return outcomeFailed, nil
+// saveRevertData saves prior, the entries from before this fix ran, with
+// testID's revert data added.
+func saveRevertData(statePath string, snap *state.Snapshot, prior []state.Entry, testID string, data []byte) error {
+	entries, err := withRevertData(prior, testID, data)
+	if err != nil {
+		return err
 	}
-	if err := recordRevertData(snap, testID, revertData); err != nil {
-		return outcomeFailed, fmt.Errorf("applying %s: %w (%w)", testID, applyErr, err)
+	snap.Entries = entries
+	if err := state.Save(statePath, *snap); err != nil {
+		return fmt.Errorf("failed to save rollback state: %w", err)
 	}
-	if saveErr := state.Save(statePath, *snap); saveErr != nil {
-		return outcomeFailed, fmt.Errorf("applying %s: %w (also failed to save partial rollback state: %w)", testID, applyErr, saveErr)
-	}
-	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  %s %s — %s (partial mutation recorded and revertible; rollback state saved to %s)\n", ui.FixLabel("[failed]", ui.StatusFailed), ui.TextBold.Render(testID), applyErr, statePath)
-	return outcomeFailed, nil
+	return nil
 }
 
-// recordRevertData puts testID's revert data in snap, merged with what an
-// earlier run recorded when the fix knows how.
-func recordRevertData(snap *state.Snapshot, testID string, data []byte) error {
-	i := slices.IndexFunc(snap.Entries, func(e state.Entry) bool { return e.TestID == testID })
+// saveOrClear saves snap, or removes the state file when it has no entries.
+func saveOrClear(statePath string, snap state.Snapshot) error {
+	if len(snap.Entries) == 0 {
+		if err := state.Clear(statePath); err != nil {
+			return fmt.Errorf("clearing rollback state: %w", err)
+		}
+		return nil
+	}
+	if err := state.Save(statePath, snap); err != nil {
+		return fmt.Errorf("saving rollback state: %w", err)
+	}
+	return nil
+}
+
+// withRevertData returns entries with testID's revert data, merged with what an
+// earlier run recorded when the fix knows how. entries is not mutated.
+func withRevertData(entries []state.Entry, testID string, data []byte) ([]state.Entry, error) {
+	i := slices.IndexFunc(entries, func(e state.Entry) bool { return e.TestID == testID })
 	if merge := fix.Registry[testID].Merge; merge != nil && i >= 0 {
-		merged, err := merge(snap.Entries[i].RevertData, data)
+		merged, err := merge(entries[i].RevertData, data)
 		if err != nil {
-			return fmt.Errorf("merging rollback state: %w", err)
+			return nil, fmt.Errorf("merging rollback state: %w", err)
 		}
 		data = merged
 	}
-	snap.Entries = state.Upsert(snap.Entries, state.Entry{TestID: testID, RevertData: data})
-	return nil
+	return state.Upsert(entries, state.Entry{TestID: testID, RevertData: data}), nil
 }
 
 // reportApplyOutcome prints the run summary and turns any failures into the

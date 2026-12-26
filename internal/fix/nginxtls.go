@@ -39,7 +39,7 @@ func nginxTLSFixWith(outRun outputRunner, run cmdRunner) Fix {
 			}
 			return "", false, nil
 		},
-		Apply:      func() ([]byte, error) { return nginxTLSApply(outRun, run) },
+		Apply:      func(record Recorder) ([]byte, error) { return nginxTLSApply(outRun, run, record) },
 		Merge:      mergeNginxFiles,
 		RevertWarn: nginxRevertWarn,
 		Revert:     func(data []byte) error { return nginxRevert(data, run) },
@@ -90,7 +90,7 @@ func sharedMessage(shared []nginx.Directive) string {
 	return fmt.Sprintf("%s in %s is also used outside the http block — edit it by hand", shared[0].Name, shared[0].File)
 }
 
-func nginxTLSApply(outRun outputRunner, run cmdRunner) ([]byte, error) {
+func nginxTLSApply(outRun outputRunner, run cmdRunner, record Recorder) ([]byte, error) {
 	report, err := assessNginxTLS(outRun)
 	if err != nil {
 		return nil, err
@@ -98,7 +98,7 @@ func nginxTLSApply(outRun outputRunner, run cmdRunner) ([]byte, error) {
 	if len(report.Shared) > 0 {
 		return nil, errors.New(sharedMessage(report.Shared))
 	}
-	return rewriteNginxFiles(tlsFiles(report), report.Rewrite, run)
+	return rewriteNginxFiles(tlsFiles(report), report.Rewrite, run, record)
 }
 
 // tlsFiles lists the files the report touches, each once. The report names

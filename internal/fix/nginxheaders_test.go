@@ -15,12 +15,12 @@ func TestNginxHeadersApplyAndRevert(t *testing.T) {
 	fx := f.headersFix()
 	checkSatisfied(t, &fx, false)
 
-	data, err := fx.Apply()
+	data, err := fx.Apply(noRecord)
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
 	checkSatisfied(t, &fx, true)
-	if again, err := fx.Apply(); err != nil || again != nil {
+	if again, err := fx.Apply(noRecord); err != nil || again != nil {
 		t.Errorf("second Apply = %q, %v; want no change", again, err)
 	}
 	if _, detected, err := fx.RevertWarn(data); err != nil || detected {
@@ -36,7 +36,7 @@ func TestNginxHeadersApplyRejected(t *testing.T) {
 	f := newFakeNginx(t)
 	f.testErr = errors.New("emerg")
 	fx := f.headersFix()
-	if data, err := fx.Apply(); err == nil || data != nil {
+	if data, err := fx.Apply(noRecord); err == nil || data != nil {
 		t.Fatalf("Apply = %q, %v; want an error and no revert data", data, err)
 	}
 	f.assertOriginal(t)
@@ -116,7 +116,7 @@ func TestNginxHeadersUnreadableConfig(t *testing.T) {
 	if msg, detected, err := fx.Warn(); err != nil || !detected || !strings.Contains(msg, "emerg") {
 		t.Errorf("Warn = %q, %v, %v; want the nginx error", msg, detected, err)
 	}
-	if _, err := fx.Apply(); err == nil {
+	if _, err := fx.Apply(noRecord); err == nil {
 		t.Error("Apply succeeded on an unreadable config")
 	}
 }

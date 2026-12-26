@@ -37,7 +37,9 @@ func firewallDefaultDenyFixWith(sshdPath string, run cmdRunner, outRun outputRun
 		TestID:      "FIRE-4590",
 		Description: "enable ufw with a default-deny incoming policy while preserving SSH access",
 		Check:       func() (bool, error) { return firewallCheck(sshdPath, outRun) },
-		Apply:       func() ([]byte, error) { return firewallApply(sshdPath, run, outRun, pkgInstalled) },
+		Apply: func(record Recorder) ([]byte, error) {
+			return firewallApply(sshdPath, run, outRun, pkgInstalled, record)
+		},
 		Merge: func(recorded, latest []byte) ([]byte, error) {
 			return mergeState(recorded, latest, mergeFirewallState)
 		},
@@ -82,10 +84,13 @@ func firewallCheck(sshdPath string, outRun outputRunner) (bool, error) {
 // way back in short of console/IPMI access (issue #18). Only ports that
 // weren't already allowed are recorded in AllowedPorts, so Revert removes
 // exactly what this Apply added rather than a rule that predates themis.
-func firewallApply(sshdPath string, run cmdRunner, outRun outputRunner, pkgInstalled pkgChecker) ([]byte, error) {
+func firewallApply(sshdPath string, run cmdRunner, outRun outputRunner, pkgInstalled pkgChecker, record Recorder) ([]byte, error) {
 	wasInstalled := pkgInstalled("ufw")
 	state := firewallState{WasInstalled: wasInstalled}
 	if !wasInstalled {
+		if err := record(firewallRevertData(state)); err != nil {
+			return nil, err
+		}
 		if err := run("apt-get", "install", "-y", "ufw"); err != nil {
 			return firewallRevertData(state), err
 		}
@@ -98,10 +103,21 @@ func firewallApply(sshdPath string, run cmdRunner, outRun outputRunner, pkgInsta
 	if readErr != nil {
 		return firewallRevertData(state), readErr
 	}
+	var missing []string
 	for _, port := range sshAllowPorts(string(content)) {
-		if ufwAllowsPort(out, port) {
-			continue // already allowed before we touched anything; not ours to revert
+		if !ufwAllowsPort(out, port) {
+			missing = append(missing, port) // one already allowed is not ours to revert
 		}
+	}
+	planned := state
+	planned.AllowedPorts = missing
+	if err := record(firewallRevertData(planned)); err != nil {
+		if wasInstalled {
+			return nil, err
+		}
+		return firewallRevertData(state), err
+	}
+	for _, port := range missing {
 		if err := run("ufw", "allow", port+"/tcp"); err != nil {
 			return firewallRevertData(state), err
 		}
@@ -123,7 +139,7 @@ func firewallApply(sshdPath string, run cmdRunner, outRun outputRunner, pkgInsta
 
 // firewallRevertData marshals state for a failure branch that follows a
 // real write (an ufw install and/or allow rules already on the host), so
-// recordFailedApply can still save it for a later rollback. A marshal
+// `apply` can still save it for a later rollback. A marshal
 // failure here (practically unreachable for this plain-data struct) only
 // costs the partial revert data, not correctness — the caller's original
 // error is what must still surface.

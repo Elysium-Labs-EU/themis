@@ -4,6 +4,7 @@ package fix
 
 import (
 	"bytes"
+	"errors"
 	"net/http"
 	"os"
 	"os/exec"
@@ -97,7 +98,7 @@ func tryRun(name string, args ...string) (string, bool) {
 // early (to assert restoration) without the Cleanup double-reverting.
 func applyWithGuaranteedRevert(t *testing.T, f Fix) (revert func()) {
 	t.Helper()
-	revertData, err := f.Apply()
+	revertData, err := f.Apply(noRecord)
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
@@ -331,7 +332,7 @@ func TestIntegrationNginxTLS(t *testing.T) {
 	}
 
 	fx := nginxTLSFix()
-	data, err := fx.Apply()
+	data, err := fx.Apply(noRecord)
 	t.Cleanup(func() {
 		if data != nil {
 			_ = fx.Revert(data)
@@ -414,7 +415,7 @@ func TestIntegrationNginxRedirect(t *testing.T) {
 	}
 
 	fx := nginxRedirectFix()
-	data, err := fx.Apply()
+	data, err := fx.Apply(noRecord)
 	t.Cleanup(func() {
 		if data != nil {
 			_ = fx.Revert(data)
@@ -492,7 +493,7 @@ func TestIntegrationNginxHeaders(t *testing.T) {
 	}
 
 	fx := nginxHeadersFix()
-	data, err := fx.Apply()
+	data, err := fx.Apply(noRecord)
 	t.Cleanup(func() {
 		if data != nil {
 			_ = fx.Revert(data)
@@ -538,7 +539,7 @@ func TestIntegrationNginxHeaders(t *testing.T) {
 	if ok, checkErr := fx.Check(); checkErr != nil || !ok {
 		t.Errorf("Check after apply = %v, %v", ok, checkErr)
 	}
-	if again, applyErr := fx.Apply(); applyErr != nil || again != nil {
+	if again, applyErr := fx.Apply(noRecord); applyErr != nil || again != nil {
 		t.Errorf("second Apply = %q, %v; want no change", again, applyErr)
 	}
 
@@ -550,5 +551,42 @@ func TestIntegrationNginxHeaders(t *testing.T) {
 		if got, err := os.ReadFile(path); err != nil || string(got) != want { //nolint:gosec // fixed paths
 			t.Errorf("%s not restored: %v\n%s", path, err, got)
 		}
+	}
+}
+
+// TestFirewallPendingRecordRevertsIntegration rolls back what a killed apply
+// leaves behind when no rule was added yet: the real ufw must accept the
+// removal of a rule that does not exist (issue #201).
+func TestFirewallPendingRecordRevertsIntegration(t *testing.T) {
+	requireMutationOptIn(t)
+	requireApt(t)
+	requireSystemd(t)
+
+	if !packageInstalled("ufw") {
+		mustRun(t, "apt-get", "install", "-y", "ufw")
+		t.Cleanup(func() { mustRun(t, "apt-get", "remove", "-y", "ufw") })
+	}
+	before := mustRun(t, "ufw", "status", "verbose")
+	added := mustRun(t, "ufw", "show", "added")
+	if strings.Contains(before, "Status: active") || strings.Contains(added, "ufw allow") {
+		t.Skip("requires ufw inactive with no rules, so that rollback removes nothing of the operator's")
+	}
+
+	// A recorder that fails stops the fix after it recorded and before it
+	// changes anything.
+	f := firewallDefaultDenyFix()
+	var pending []byte
+	if _, err := f.Apply(func(data []byte) error {
+		pending = data
+		return errors.New("stop here")
+	}); err == nil || pending == nil {
+		t.Fatalf("Apply = %v with record %q; want it stopped at the record", err, pending)
+	}
+
+	if err := f.Revert(pending); err != nil {
+		t.Fatalf("Revert of a pending record: %v", err)
+	}
+	if after := mustRun(t, "ufw", "status", "verbose"); after != before {
+		t.Errorf("ufw status after revert = %q, want %q", after, before)
 	}
 }

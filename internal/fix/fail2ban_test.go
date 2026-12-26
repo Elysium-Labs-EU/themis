@@ -78,7 +78,7 @@ func assertFail2banRevertRestoresState(t *testing.T, activeBefore, enabledBefore
 	svc := &fail2banSvcFake{active: activeBefore, enabled: enabledBefore}
 	f := fail2banFixWith(path, svc.run, func(string) bool { return true })
 
-	data, err := f.Apply()
+	data, err := f.Apply(noRecord)
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
@@ -110,7 +110,7 @@ func TestFail2banApplyLateFailureReturnsRevertData(t *testing.T) {
 	r := &fakeRunner{failOn: "enable --now"}
 	f := fail2banFixWith(path, r.run, func(string) bool { return true })
 
-	data, err := f.Apply()
+	data, err := f.Apply(noRecord)
 	if err == nil {
 		t.Fatal("expected Apply to fail when enable fails")
 	}
