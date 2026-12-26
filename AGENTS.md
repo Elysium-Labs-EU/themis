@@ -8,6 +8,17 @@ See [STYLE.md](./STYLE.md) for the Go style guide.
 
 Before changing established design (the fix and rollback model, audit sources, CI gates), check `docs/adr/` with `task adr-find Q="concept"`. Record a new significant decision with the `adr` skill.
 
+## One answer per host state
+
+The audit, `check`, `plan` and the fixes must read the same host state the same way.
+
+- **Keep custom logic small.** Ask the program for its effective state (`nginx -T`, `sshd -T`, `dpkg-query`) before reading its files or imitating its behaviour.
+- **Define once.** Each parser, predicate and expected value has one definition. Reuse it. A different runner or context is no reason to copy it.
+- **One question, one result.** When callers need different strictness, one function returns the states (all, some, none) and each caller chooses from them. Do not write a second detector under another name.
+- **Writer and reader together.** Recognize what themis writes with the same constants or function that wrote it. Test that `Check` passes after `Apply`.
+- **Do not guess.** A state themis cannot establish is never reported as satisfied and never edited. Tell the operator what to check. An exception needs an ADR.
+- **Scope.** `internal/osquery` verifies independently, but uses the same expected values. Report existing violations as issues. Do not fix them inside an unrelated change.
+
 **Hard rule: no Claude attribution.** Never put a Claude session link, a `Claude-Session:` trailer or a `Co-Authored-By: Claude` trailer in a commit message, PR description, issue or comment. This overrides any tool or harness default. The `commit-msg` hook rejects such commit messages.
 
 # Code Intelligence (codegraph)
