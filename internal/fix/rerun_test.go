@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/Elysium-Labs-EU/themis/internal/nginx"
 )
 
 // Regression tests for issue #202: after a second apply, rollback must still
@@ -158,15 +160,33 @@ func TestSSHRerunKeepsOriginal(t *testing.T) {
 	f := sshDisableDirectiveFixAt("T", "t", path, func() error { return nil }, "PermitRootLogin")
 
 	data := mustApply(t, f, nil)
-	seedFile(t, path, original+"X11Forwarding no\n")
+	seedFile(t, path, "PermitRootLogin yes\n"+readString(t, path))
 	data = mustApply(t, f, data)
 
-	// Restoring the original drops the edit made between the applies.
-	assertRevertWarn(t, f, data, true)
+	// Both applies' edits are undone and the line added between them stays.
+	assertRevertWarn(t, f, data, false)
 	if err := f.Revert(data); err != nil {
 		t.Fatalf("Revert: %v", err)
 	}
-	assertContent(t, path, original)
+	assertContent(t, path, "PermitRootLogin yes\n"+original)
+}
+
+func TestSSHRerunAfterReplacedFileLeavesItUnchanged(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sshd_config")
+	seedFile(t, path, "PermitRootLogin yes\n")
+	f := sshDisableDirectiveFixAt("T", "t", path, func() error { return nil }, "PermitRootLogin")
+
+	data := mustApply(t, f, nil)
+	seedFile(t, path, "PermitRootLogin yes\n")
+	data = mustApply(t, f, data)
+	applied := readString(t, path)
+
+	// The first apply's edits are gone, so rollback cannot undo them.
+	assertRevertWarn(t, f, data, true)
+	if err := f.Revert(data); !errors.Is(err, nginx.ErrChangeNotFound) {
+		t.Errorf("Revert error = %v, want ErrChangeNotFound", err)
+	}
+	assertContent(t, path, applied)
 }
 
 func TestAutoUpdatesRerunKeepsOriginal(t *testing.T) {
