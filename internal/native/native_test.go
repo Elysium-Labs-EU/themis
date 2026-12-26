@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Elysium-Labs-EU/themis/internal/audit"
 	"github.com/Elysium-Labs-EU/themis/internal/binpath"
 )
 
@@ -59,6 +60,27 @@ func stubFiles(files map[string]string) fileReader {
 	return func(path string) ([]byte, bool, error) {
 		content, ok := files[path]
 		return []byte(content), ok, nil
+	}
+}
+
+// assertFinding checks f against wantDescription. An empty
+// wantDescription means no finding is expected.
+func assertFinding(t *testing.T, f *audit.Finding, wantTestID, wantDescription string) {
+	t.Helper()
+	if wantDescription == "" {
+		if f != nil {
+			t.Fatalf("finding = %+v, want none", f)
+		}
+		return
+	}
+	if f == nil {
+		t.Fatal("expected a finding")
+	}
+	if f.TestID != wantTestID {
+		t.Errorf("TestID = %q, want %s", f.TestID, wantTestID)
+	}
+	if f.Description != wantDescription {
+		t.Errorf("Description = %q, want %q", f.Description, wantDescription)
 	}
 }
 

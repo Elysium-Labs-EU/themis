@@ -81,21 +81,7 @@ func TestUnattendedUpgradesFinding(t *testing.T) {
 			if err != nil {
 				t.Fatalf("unattendedUpgradesFinding: %v", err)
 			}
-			if tc.wantDescription == "" {
-				if f != nil {
-					t.Fatalf("finding = %+v, want none", f)
-				}
-				return
-			}
-			if f == nil {
-				t.Fatal("expected a finding")
-			}
-			if f.TestID != "THEMIS-UNATTENDED-UPGRADES" {
-				t.Errorf("TestID = %q, want THEMIS-UNATTENDED-UPGRADES", f.TestID)
-			}
-			if f.Description != tc.wantDescription {
-				t.Errorf("Description = %q, want %q", f.Description, tc.wantDescription)
-			}
+			assertFinding(t, f, "THEMIS-UNATTENDED-UPGRADES", tc.wantDescription)
 		})
 	}
 }

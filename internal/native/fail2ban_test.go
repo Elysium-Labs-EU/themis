@@ -58,21 +58,7 @@ func TestFail2banFinding(t *testing.T) {
 			if err != nil {
 				t.Fatalf("fail2banFinding: %v", err)
 			}
-			if tc.wantDescription == "" {
-				if f != nil {
-					t.Fatalf("finding = %+v, want none", f)
-				}
-				return
-			}
-			if f == nil {
-				t.Fatal("expected a finding")
-			}
-			if f.TestID != "THEMIS-FAIL2BAN" {
-				t.Errorf("TestID = %q, want THEMIS-FAIL2BAN", f.TestID)
-			}
-			if f.Description != tc.wantDescription {
-				t.Errorf("Description = %q, want %q", f.Description, tc.wantDescription)
-			}
+			assertFinding(t, f, "THEMIS-FAIL2BAN", tc.wantDescription)
 		})
 	}
 }
