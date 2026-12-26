@@ -73,7 +73,7 @@ func TestNginxFindingsChecksSecurityTxt(t *testing.T) {
 	for _, f := range nginxFindings(context.Background(), runner, fetch) {
 		got = append(got, f.TestID)
 	}
-	if want := []string{nginxTestID, nginxCSPTestID, fix.NginxTLSTestID, securityTxtTestID}; !slices.Equal(got, want) {
+	if want := []string{nginxTestID, nginxCSPTestID, fix.NginxTLSTestID, fix.NginxHeadersTestID, securityTxtTestID}; !slices.Equal(got, want) {
 		t.Fatalf("test IDs = %v, want %v", got, want)
 	}
 }

@@ -182,10 +182,15 @@ func (r TLSReport) Rewrite(file, content string) (string, error) { //nolint:gocr
 	}
 	// Back to front, so earlier offsets stay valid.
 	slices.SortFunc(edits, func(a, b edit) int { return cmp.Compare(b.start, a.start) })
+	return applyEdits(content, edits), nil
+}
+
+// applyEdits applies edits, which must be ordered back to front.
+func applyEdits(content string, edits []edit) string {
 	for _, e := range edits {
 		content = content[:e.start] + e.text + content[e.end:]
 	}
-	return content, nil
+	return content
 }
 
 func staleError(file string) error {
@@ -203,18 +208,24 @@ func disable(d *Directive, content string) (e edit, ok bool) {
 }
 
 // insert adds the missing directives just inside the http block.
-func (r *TLSReport) insert(content string) (e edit, ok bool) {
-	at := r.HTTP.Body
-	if at <= 0 || at > len(content) || content[at-1] != '{' {
+func (r *TLSReport) insert(content string) (edit, bool) {
+	values := map[string]string{protocolsDirective: ModernProtocols, ciphersDirective: ModernCiphers}
+	lines := make([]string, 0, len(r.Missing))
+	for _, name := range r.Missing {
+		lines = append(lines, name+" "+values[name]+";")
+	}
+	return insertion(content, r.HTTP.Body, lines)
+}
+
+// insertion adds lines just past the "{" before offset body. ok is false
+// when content has no "{" there.
+func insertion(content string, body int, lines []string) (e edit, ok bool) {
+	if body <= 0 || body > len(content) || content[body-1] != '{' {
 		return edit{}, false
 	}
-	values := map[string]string{protocolsDirective: ModernProtocols, ciphersDirective: ModernCiphers}
-	var added strings.Builder
-	for _, name := range r.Missing {
-		added.WriteString("\n\t" + name + " " + values[name] + ";")
+	added := "\n\t" + strings.Join(lines, "\n\t")
+	if body == len(content) || content[body] != '\n' {
+		added += "\n"
 	}
-	if at == len(content) || content[at] != '\n' {
-		added.WriteString("\n")
-	}
-	return edit{added.String(), at, at}, true
+	return edit{added, body, body}, true
 }

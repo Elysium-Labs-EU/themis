@@ -76,7 +76,7 @@ func TestNginxCSPFinding(t *testing.T) {
 func TestNginxFindingsIncludeCSP(t *testing.T) {
 	out := "# configuration file /etc/nginx/nginx.conf:\nhttp { server { listen 80; } }"
 	findings := nginxFindings(context.Background(), stubRunner(t, map[string]stubResult{"nginx": {out: out}}), noAnswer)
-	if len(findings) != 2 || findings[1].TestID != nginxCSPTestID {
+	if len(findings) != 3 || findings[1].TestID != nginxCSPTestID {
 		t.Fatalf("findings = %+v, want the server list and %s", findings, nginxCSPTestID)
 	}
 }

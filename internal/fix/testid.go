@@ -6,5 +6,6 @@ package fix
 const (
 	Fail2banTestID           = "THEMIS-FAIL2BAN"
 	UnattendedUpgradesTestID = "THEMIS-UNATTENDED-UPGRADES"
+	NginxHeadersTestID       = "THEMIS-NGINX-HEADERS"
 	NginxTLSTestID           = "THEMIS-NGINX-TLS"
 )
