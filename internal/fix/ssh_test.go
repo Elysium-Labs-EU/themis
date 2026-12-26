@@ -49,10 +49,10 @@ func TestSSHDisableDirectiveFixAtLifecycle(t *testing.T) {
 	}
 }
 
-// TestSSHDisableDirectiveFixAtRevertWarnDetectsPostApplyDrift reproduces
-// issue #16's SSH-7408-ROOTLOGIN repro: an admin appends a Match block
-// after apply, and RevertWarn must flag it before Revert would discard it.
-func TestSSHDisableDirectiveFixAtRevertWarnDetectsPostApplyDrift(t *testing.T) {
+// TestSSHDisableDirectiveFixAtRevertKeepsPostApplyEdits covers issue #16's
+// SSH-7408-ROOTLOGIN repro: a Match block appended after apply must survive
+// rollback.
+func TestSSHDisableDirectiveFixAtRevertKeepsPostApplyEdits(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sshd_config")
 	if err := os.WriteFile(path, []byte("PermitRootLogin yes\n"), 0o600); err != nil {
 		t.Fatalf("seeding sshd_config: %v", err)
@@ -80,16 +80,11 @@ func TestSSHDisableDirectiveFixAtRevertWarnDetectsPostApplyDrift(t *testing.T) {
 		t.Fatalf("simulating drift: %v", err)
 	}
 
-	msg, detected, err := f.RevertWarn(revertData)
-	if err != nil {
-		t.Fatalf("RevertWarn: %v", err)
+	assertRevertWarn(t, f, revertData, false)
+	if err := f.Revert(revertData); err != nil {
+		t.Fatalf("Revert: %v", err)
 	}
-	if !detected {
-		t.Fatal("expected RevertWarn to detect the post-apply Match block")
-	}
-	if msg == "" {
-		t.Fatal("expected a non-empty warning message")
-	}
+	assertContent(t, path, "PermitRootLogin yes\n\nMatch User deploy\n    PermitRootLogin yes\n")
 }
 
 // TestSSHDisableDirectiveFixAtIgnoresNarrowerMatchException reproduces

@@ -38,6 +38,9 @@ func nextMark(content string) int {
 
 func mark(n int) string { return fmt.Sprintf("(themis#%d)", n) }
 
+// NextMark returns the text of a mark that content does not use yet. Pure.
+func NextMark(content string) string { return mark(nextMark(content)) }
+
 // needsNewline reports whether text inserted at offset at must end with its own
 // newline. A newline already there may belong to an earlier insertion, and
 // rolling that one back would leave the rest of the line behind our comment.
