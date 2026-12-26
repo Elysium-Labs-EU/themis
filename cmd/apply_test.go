@@ -599,3 +599,121 @@ func TestRecordRevertDataMerges(t *testing.T) {
 		t.Errorf("entries = %+v", snap.Entries)
 	}
 }
+
+// A fix's Notice is shown by plan, and by apply before the host changes.
+func TestNoticeShownBeforeApply(t *testing.T) {
+	buf := &bytes.Buffer{}
+	printedFirst := false
+	f := unsatisfiedFix("A-FIX", "fix with a notice", func() ([]byte, error) {
+		printedFirst = strings.Contains(buf.String(), "cannot be undone")
+		return []byte("a"), nil
+	})
+	f.Notice = "this cannot be undone"
+	withRegistry(t, map[string]fix.Fix{"A-FIX": f})
+
+	applyCmd.SetOut(buf)
+	defer applyCmd.SetOut(nil)
+	if err := runApply(applyCmd, filepath.Join(t.TempDir(), "state.json")); err != nil {
+		t.Fatal(err)
+	}
+	if !printedFirst {
+		t.Errorf("notice not printed before Apply: %q", buf.String())
+	}
+
+	planned := &bytes.Buffer{}
+	planCmd.SetOut(planned)
+	defer planCmd.SetOut(nil)
+	if err := planCmd.RunE(planCmd, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(planned.String(), "cannot be undone") {
+		t.Errorf("plan output = %q, want the notice", planned.String())
+	}
+}
+
+// An opt-in fix is left alone by a plain apply, and plan and apply say what a
+// fix skips even when it is otherwise satisfied.
+func TestApplyOptInAndSkipped(t *testing.T) {
+	applied := 0
+	f := unsatisfiedFix("A-FIX", "opt-in fix", func() ([]byte, error) {
+		applied++
+		return []byte("a"), nil
+	})
+	f.OptIn = fix.HSTSFlag
+	satisfied := unsatisfiedFix("B-FIX", "satisfied fix", nil)
+	satisfied.Check = func() (bool, error) { return true, nil }
+	satisfied.Skipped = func() []string { return []string{"a.com: blocked"} }
+	withRegistry(t, map[string]fix.Fix{"A-FIX": f, "B-FIX": satisfied})
+
+	out := &bytes.Buffer{}
+	applyCmd.SetOut(out)
+	defer applyCmd.SetOut(nil)
+	statePath := filepath.Join(t.TempDir(), "state.json")
+	if err := runApply(applyCmd, statePath); err != nil {
+		t.Fatal(err)
+	}
+	if applied != 0 || !strings.Contains(out.String(), "apply --hsts") || !strings.Contains(out.String(), "a.com: blocked") {
+		t.Errorf("applied = %d, output = %q", applied, out.String())
+	}
+	if strings.Contains(out.String(), "already satisfied") || !strings.Contains(out.String(), "nothing applied") {
+		t.Errorf("output = %q; held fixes must not read as satisfied", out.String())
+	}
+
+	if err := applyCmd.Flags().Set(fix.HSTSFlag, "true"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = applyCmd.Flags().Set(fix.HSTSFlag, "false") })
+	if err := runApply(applyCmd, statePath); err != nil {
+		t.Fatal(err)
+	}
+	if applied != 1 {
+		t.Errorf("applied = %d with --hsts, want 1", applied)
+	}
+
+	planned := &bytes.Buffer{}
+	planCmd.SetOut(planned)
+	defer planCmd.SetOut(nil)
+	if err := planCmd.RunE(planCmd, nil); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(planned.String(), "[ok] B-FIX") {
+		t.Errorf("plan output = %q; a fix that skips a site is not ok", planned.String())
+	}
+
+	checked, err := resolveCheckFixes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := &bytes.Buffer{}
+	printUnmatchedFixes(report, checked)
+	for _, want := range []string{"waiting", "a.com: blocked", "themis apply --hsts"} {
+		if !strings.Contains(report.String(), want) {
+			t.Errorf("check output = %q, want %q", report.String(), want)
+		}
+	}
+	if strings.Contains(report.String(), "✓ satisfied B-FIX") {
+		t.Errorf("check output = %q; a waiting fix is not satisfied", report.String())
+	}
+	for _, want := range []string{"[opt-in]", "a.com: blocked", "only when asked for", "waiting on the sites"} {
+		if !strings.Contains(planned.String(), want) {
+			t.Errorf("plan output = %q, want %q", planned.String(), want)
+		}
+	}
+}
+
+// A fix held back by a warning is not reported as satisfied.
+func TestApplyWarnedFixIsNotSatisfied(t *testing.T) {
+	f := unsatisfiedFix("A-FIX", "warned fix", nil)
+	f.Warn = func() (string, bool, error) { return "look first", true, nil }
+	withRegistry(t, map[string]fix.Fix{"A-FIX": f})
+
+	out := &bytes.Buffer{}
+	applyCmd.SetOut(out)
+	defer applyCmd.SetOut(nil)
+	if err := runApply(applyCmd, filepath.Join(t.TempDir(), "state.json")); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), "already satisfied") || !strings.Contains(out.String(), "nothing applied") {
+		t.Errorf("output = %q; a warned fix must not read as satisfied", out.String())
+	}
+}

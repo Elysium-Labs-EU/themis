@@ -15,6 +15,15 @@ type Fix struct {
 	// message shown instead of applied outright. A caller can still force
 	// the apply through once they've reviewed it.
 	Warn func() (message string, detected bool, err error)
+	// Notice, if set, is what the operator must know about a fix that Revert
+	// cannot fully undo. `plan` shows it, and `apply` prints it before Apply.
+	Notice string
+	// OptIn, if set, is the `apply` flag without which the fix is never
+	// applied.
+	OptIn string
+	// Skipped, if set, names what the fix leaves alone and why. `plan` and
+	// `apply` show it, so that "satisfied" does not hide it.
+	Skipped func() []string
 	// RevertWarn, if set, is checked by `rollback` before Revert runs. It
 	// reports whether the file Revert is about to overwrite has changed
 	// since Apply wrote it — e.g. an admin added a legitimate line in the
@@ -59,5 +68,6 @@ var Registry = map[string]Fix{
 	Fail2banTestID:        fail2banFix(),
 	NginxTLSTestID:        nginxTLSFix(),
 	NginxHeadersTestID:    nginxHeadersFix(),
+	NginxHSTSTestID:       nginxHSTSFix(),
 	NginxRedirectTestID:   nginxRedirectFix(),
 }

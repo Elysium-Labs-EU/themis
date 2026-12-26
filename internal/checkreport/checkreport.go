@@ -17,7 +17,11 @@ type Fix struct {
 	TestID      string
 	LynisID     string
 	Description string
-	Satisfied   bool
+	// ApplyFlag is the `apply` flag the fix needs, empty for most.
+	ApplyFlag string
+	// Skipped is what the fix cannot handle yet, each with the reason.
+	Skipped   []string
+	Satisfied bool
 }
 
 // Finding is one audit finding merged with any themis fixes that track it.

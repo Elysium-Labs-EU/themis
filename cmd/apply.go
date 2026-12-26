@@ -28,6 +28,7 @@ type applyOutcome int
 
 const (
 	outcomeSkipped applyOutcome = iota
+	outcomeHeld                 // left alone: not asked for, or waiting on something
 	outcomeApplied
 	outcomeFailed
 )
@@ -59,10 +60,10 @@ func runApply(cmd *cobra.Command, statePath string) error {
 		return fmt.Errorf("loading existing rollback state: %w", err)
 	}
 	snap := state.Snapshot{AppliedAt: time.Now().UTC(), Entries: existing.Entries}
-	applied := 0
+	applied, held := 0, 0
 	var failed []string
 	for _, p := range planned {
-		outcome, applyErr := applyPlannedFix(cmd, statePath, p, &snap)
+		outcome, applyErr := applyPlannedFix(cmd, statePath, &p, &snap)
 		if applyErr != nil {
 			return applyErr
 		}
@@ -71,11 +72,13 @@ func runApply(cmd *cobra.Command, statePath string) error {
 			applied++
 		case outcomeFailed:
 			failed = append(failed, p.TestID)
+		case outcomeHeld:
+			held++
 		case outcomeSkipped:
 		}
 	}
 
-	return reportApplyOutcome(cmd, statePath, applied, failed)
+	return reportApplyOutcome(cmd, statePath, applied, held, failed)
 }
 
 // applyPlannedFix brings a single planned fix to satisfied — skipping it
@@ -85,8 +88,12 @@ func runApply(cmd *cobra.Command, statePath string) error {
 // returns a non-nil error; every other outcome (including an Apply failure)
 // is reported via the returned applyOutcome instead, since one fix failing
 // must not abort the rest of the run.
-func applyPlannedFix(cmd *cobra.Command, statePath string, p PlannedFix, snap *state.Snapshot) (applyOutcome, error) {
+func applyPlannedFix(cmd *cobra.Command, statePath string, p *PlannedFix, snap *state.Snapshot) (applyOutcome, error) {
+	printSkipped(cmd.OutOrStdout(), p.TestID, p.Skipped)
 	if p.Satisfied {
+		if len(p.Skipped) > 0 {
+			return outcomeHeld, nil
+		}
 		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  %s %s — already satisfied\n", ui.FixLabel("[ok]", ui.StatusSatisfied), ui.TextBold.Render(p.TestID))
 		return outcomeSkipped, nil
 	}
@@ -94,6 +101,14 @@ func applyPlannedFix(cmd *cobra.Command, statePath string, p PlannedFix, snap *s
 
 	if outcome, stop := checkApplyWarn(cmd, f.Warn, p.TestID); stop {
 		return outcome, nil
+	}
+
+	if !optedIn(cmd, f.OptIn) {
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  %s %s — not applied; run apply --%s to apply it\n", ui.FixLabel("[opt-in]", ui.StatusPending), ui.TextBold.Render(p.TestID), f.OptIn)
+		return outcomeHeld, nil
+	}
+	if len(p.Skipped) > 0 && f.OptIn != "" {
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  %s %s — run apply --%s again once the skipped sites are resolved\n", ui.FixLabel("[note]", ui.StatusWarned), ui.TextBold.Render(p.TestID), f.OptIn)
 	}
 
 	if f.SetTrust != nil {
@@ -105,13 +120,34 @@ func applyPlannedFix(cmd *cobra.Command, statePath string, p PlannedFix, snap *s
 		f.SetTrust(cidr)
 	}
 
+	if f.Notice != "" {
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  %s %s — %s\n", ui.FixLabel("[note]", ui.StatusWarned), ui.TextBold.Render(p.TestID), f.Notice)
+	}
+
 	return applyAndSave(cmd, statePath, f.Apply, p, snap)
+}
+
+// optedIn reports whether a fix that needs flag may be applied. A fix without
+// one always may.
+func optedIn(cmd *cobra.Command, flag string) bool {
+	if flag == "" {
+		return true
+	}
+	on, err := cmd.Flags().GetBool(flag)
+	return err == nil && on
+}
+
+// printSkipped shows what the fix leaves alone and why.
+func printSkipped(out io.Writer, testID string, skipped []string) {
+	for _, reason := range skipped {
+		_, _ = fmt.Fprintf(out, "  %s %s — %s\n", ui.FixLabel("[skip]", ui.StatusWarned), ui.TextBold.Render(testID), sanitizeForTerminal(reason))
+	}
 }
 
 // checkApplyWarn runs warn (a Fix's Warn field, if set) and reports whether
 // applyPlannedFix should stop here without applying: stop is true when warn
 // itself failed (outcome outcomeFailed) or detected something the operator
-// hasn't --force'd past (outcome outcomeSkipped). stop is false — proceed to
+// hasn't --force'd past (outcome outcomeHeld). stop is false — proceed to
 // apply — when there's nothing to warn about.
 func checkApplyWarn(cmd *cobra.Command, warn func() (string, bool, error), testID string) (outcome applyOutcome, stop bool) {
 	if warn == nil {
@@ -125,7 +161,7 @@ func checkApplyWarn(cmd *cobra.Command, warn func() (string, bool, error), testI
 	if detected && !applyForce {
 		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  %s %s — %s\n", ui.FixLabel("[warn]", ui.StatusWarned), ui.TextBold.Render(testID), msg)
 		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "           %s\n", ui.TextMuted.Render("skipped — review and rerun with --force to apply anyway"))
-		return outcomeSkipped, true
+		return outcomeHeld, true
 	}
 	return outcomeSkipped, false
 }
@@ -133,7 +169,7 @@ func checkApplyWarn(cmd *cobra.Command, warn func() (string, bool, error), testI
 // applyAndSave calls apply (a Fix's Apply field) and persists the resulting
 // revert data (partial or complete) to statePath, printing progress the
 // same way runApply always has.
-func applyAndSave(cmd *cobra.Command, statePath string, apply func() ([]byte, error), p PlannedFix, snap *state.Snapshot) (applyOutcome, error) {
+func applyAndSave(cmd *cobra.Command, statePath string, apply func() ([]byte, error), p *PlannedFix, snap *state.Snapshot) (applyOutcome, error) {
 	revertData, applyErr := apply()
 	if applyErr != nil {
 		return recordFailedApply(cmd, statePath, p.TestID, applyErr, revertData, snap)
@@ -186,10 +222,14 @@ func recordRevertData(snap *state.Snapshot, testID string, data []byte) error {
 
 // reportApplyOutcome prints the run summary and turns any failures into the
 // error runApply returns.
-func reportApplyOutcome(cmd *cobra.Command, statePath string, applied int, failed []string) error {
+func reportApplyOutcome(cmd *cobra.Command, statePath string, applied, held int, failed []string) error {
 	if len(failed) > 0 {
 		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "\n%s %d fix(es) applied, %d fix(es) failed: %s\n", ui.LabelError.Render("✗"), applied, len(failed), strings.Join(failed, ", "))
 		return fmt.Errorf("%d fix(es) failed to apply: %s (rollback state for anything that did succeed is already saved to %s)", len(failed), strings.Join(failed, ", "), statePath)
+	}
+	if applied == 0 && held > 0 {
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "\n%s nothing applied — %d fix(es) left alone, see above\n", ui.LabelWarning.Render("!"), held)
+		return nil
 	}
 	if applied == 0 {
 		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "\n%s all checks already satisfied — nothing to apply\n", ui.LabelSuccess.Render("✓"))
@@ -275,6 +315,7 @@ var applyCmd = &cobra.Command{
 }
 
 func init() {
+	applyCmd.Flags().Bool(fix.HSTSFlag, false, "also turn on HSTS in nginx (rollback cannot clear what browsers have cached)")
 	applyCmd.Flags().BoolVar(&applyForce, "force", false, "apply fixes even if they report a warning")
 	applyCmd.Flags().BoolVarP(&applyYes, "yes", "y", false, "skip interactive trust-network prompts, applying with no exemption (for unattended/cron runs)")
 	applyCmd.Flags().StringVar(&applyTrust, "trust", "", "CIDR to exempt from fixes that can affect trusted networks/IPs (e.g. fail2ban ignoreip), non-interactive")

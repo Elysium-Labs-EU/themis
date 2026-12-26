@@ -9,7 +9,10 @@ import (
 type apiFix struct {
 	TestID      string `json:"test_id"`
 	Description string `json:"description"`
-	Satisfied   bool   `json:"satisfied"`
+	// ApplyFlag is the `apply` flag the fix needs, if any.
+	ApplyFlag string   `json:"apply_flag,omitempty"`
+	Skipped   []string `json:"skipped,omitempty"`
+	Satisfied bool     `json:"satisfied"`
 }
 
 type apiFinding struct {
@@ -115,7 +118,7 @@ Exit codes:
 		for _, f := range report.Findings {
 			fs := make([]apiFix, 0, len(f.Fixes))
 			for _, fx := range f.Fixes {
-				fs = append(fs, apiFix{TestID: fx.TestID, Description: fx.Description, Satisfied: fx.Satisfied})
+				fs = append(fs, apiFix{TestID: fx.TestID, Description: fx.Description, Satisfied: fx.Satisfied, Skipped: fx.Skipped, ApplyFlag: fx.ApplyFlag})
 			}
 			result.Findings = append(result.Findings, apiFinding{
 				TestID:      f.TestID,
@@ -129,7 +132,7 @@ Exit codes:
 			})
 		}
 		for _, f := range report.Unmatched {
-			result.UnmatchedFixes = append(result.UnmatchedFixes, apiFix{TestID: f.TestID, Description: f.Description, Satisfied: f.Satisfied})
+			result.UnmatchedFixes = append(result.UnmatchedFixes, apiFix{TestID: f.TestID, Description: f.Description, Satisfied: f.Satisfied, Skipped: f.Skipped, ApplyFlag: f.ApplyFlag})
 		}
 		for _, d := range report.Drift {
 			result.Drift = append(result.Drift, apiDrift{TestID: d.TestID, Description: d.Description, Details: d.Details})

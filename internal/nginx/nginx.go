@@ -21,6 +21,7 @@ type Directive struct {
 	// Start and End are the byte span of the statement in File, up to and
 	// including its ";" or "}". Body is the offset just past "{", or 0.
 	Start, End, Body int
+	Line             int // the line of File that Start is on
 }
 
 // Server is one `server` block of the `http` context.
