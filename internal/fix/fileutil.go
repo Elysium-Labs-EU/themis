@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 
 	"github.com/Elysium-Labs-EU/themis/internal/binpath"
@@ -113,13 +114,15 @@ func dpkgStatusInstalled(status string) bool {
 // wantPostApply — the content Apply wrote there — so a Fix's RevertWarn can
 // tell an operator their post-apply edits are about to be discarded instead
 // of Revert silently overwriting them. A missing file is not drift: there is
-// nothing on disk to discard, so Revert proceeds without a warning.
-func driftWarning(path, wantPostApply string) (message string, detected bool, err error) {
+// nothing on disk to discard, so Revert proceeds without a warning. The same
+// holds for content matching unwritten: what the file holds when Apply's write
+// never happened.
+func driftWarning(path, wantPostApply string, unwritten ...string) (message string, detected bool, err error) {
 	current, existed, err := ReadFileOrEmpty(path)
 	if err != nil {
 		return "", false, err
 	}
-	if !existed || string(current) == wantPostApply {
+	if !existed || string(current) == wantPostApply || slices.Contains(unwritten, string(current)) {
 		return "", false, nil
 	}
 	return fmt.Sprintf(
