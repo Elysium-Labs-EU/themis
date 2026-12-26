@@ -58,34 +58,40 @@ func TestUnattendedUpgradesGap(t *testing.T) {
 }
 
 func TestUnattendedUpgradesFinding(t *testing.T) {
-	// unattendedUpgradesConfigPath is a fixed absolute host path that
-	// doesn't exist on a dev/CI box, so the installed branch
-	// deterministically falls through to "installed but not configured".
+	installed := stubResult{out: "install ok installed"}
 	cases := []struct {
+		files           map[string]string
 		name            string
 		dpkgQuery       stubResult
-		wantDescription string
+		wantDescription string // empty means no finding
 	}{
-		{"not installed", stubResult{err: errors.New("no such package")}, "unattended-upgrades is not installed"},
-		{"installed but unconfigured host", stubResult{out: "install ok installed"}, "unattended-upgrades installed but not configured"},
+		{name: "not installed", dpkgQuery: stubResult{err: errors.New("no such package")}, wantDescription: "unattended-upgrades is not installed"},
+		{name: "installed but unconfigured host", dpkgQuery: installed, wantDescription: "unattended-upgrades installed but not configured"},
+		{
+			name: "fully configured", dpkgQuery: installed,
+			files: map[string]string{unattendedUpgradesConfigPath: "Unattended-Upgrade::Remove-Unused-Kernel-Packages \"true\";\n" +
+				"Unattended-Upgrade::Automatic-Reboot \"true\";\n"},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			runner := stubRunner(t, map[string]stubResult{"dpkg-query": tc.dpkgQuery})
 
-			f, err := unattendedUpgradesFinding(context.Background(), runner)
+			f, err := unattendedUpgradesFinding(context.Background(), runner, stubFiles(tc.files))
 			if err != nil {
 				t.Fatalf("unattendedUpgradesFinding: %v", err)
 			}
-			if f == nil {
-				t.Fatal("expected a finding")
-			}
-			if f.TestID != "THEMIS-UNATTENDED-UPGRADES" {
-				t.Errorf("TestID = %q, want THEMIS-UNATTENDED-UPGRADES", f.TestID)
-			}
-			if f.Description != tc.wantDescription {
-				t.Errorf("Description = %q, want %q", f.Description, tc.wantDescription)
-			}
+			assertFinding(t, f, "THEMIS-UNATTENDED-UPGRADES", tc.wantDescription)
 		})
+	}
+}
+
+func TestUnattendedUpgradesFindingReadError(t *testing.T) {
+	boom := errors.New("boom")
+	runner := stubRunner(t, map[string]stubResult{"dpkg-query": {out: "install ok installed"}})
+	readFile := func(string) ([]byte, bool, error) { return nil, false, boom }
+
+	if _, err := unattendedUpgradesFinding(context.Background(), runner, readFile); !errors.Is(err, boom) {
+		t.Errorf("err = %v, want %v", err, boom)
 	}
 }

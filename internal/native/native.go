@@ -13,6 +13,7 @@ import (
 
 	"github.com/Elysium-Labs-EU/themis/internal/audit"
 	"github.com/Elysium-Labs-EU/themis/internal/binpath"
+	"github.com/Elysium-Labs-EU/themis/internal/fix"
 )
 
 // Source runs themis's own native checks as a pluggable audit.Source.
@@ -47,16 +48,22 @@ func (Source) Name() string { return "themis" }
 // testable with a fake runner instead of a live host.
 type commandRunner func(ctx context.Context, name string, args ...string) (string, error)
 
+// fileReader reads a host config file, reporting existed=false rather
+// than an error when it is absent. fix.ReadFileOrEmpty is the production
+// implementation; checks take one so their tests don't depend on how the
+// machine running them happens to be configured.
+type fileReader func(path string) (content []byte, existed bool, err error)
+
 // Run executes every native check and returns their findings.
 func (Source) Run(ctx context.Context) ([]audit.Finding, error) {
-	return run(ctx, runCmdOutput, fetchHTTPS)
+	return run(ctx, runCmdOutput, fetchHTTPS, fix.ReadFileOrEmpty)
 }
 
 // run is the injectable core behind Source.Run.
-func run(ctx context.Context, runner commandRunner, fetch httpFetcher) ([]audit.Finding, error) {
+func run(ctx context.Context, runner commandRunner, fetch httpFetcher, readFile fileReader) ([]audit.Finding, error) {
 	var findings []audit.Finding
 
-	f2b, err := fail2banFinding(ctx, runner)
+	f2b, err := fail2banFinding(ctx, runner, readFile)
 	if err != nil {
 		return nil, err
 	}
@@ -64,7 +71,7 @@ func run(ctx context.Context, runner commandRunner, fetch httpFetcher) ([]audit.
 		findings = append(findings, *f2b)
 	}
 
-	uu, err := unattendedUpgradesFinding(ctx, runner)
+	uu, err := unattendedUpgradesFinding(ctx, runner, readFile)
 	if err != nil {
 		return nil, err
 	}

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Elysium-Labs-EU/themis/internal/audit"
 	"github.com/Elysium-Labs-EU/themis/internal/binpath"
 )
 
@@ -50,6 +51,36 @@ func stubRunner(t *testing.T, results map[string]stubResult) commandRunner {
 			t.Fatalf("unexpected command: %s", name)
 		}
 		return res.out, res.err
+	}
+}
+
+// stubFiles returns a fileReader backed by files, keyed by path. A path
+// missing from files reads as a file that does not exist.
+func stubFiles(files map[string]string) fileReader {
+	return func(path string) ([]byte, bool, error) {
+		content, ok := files[path]
+		return []byte(content), ok, nil
+	}
+}
+
+// assertFinding checks f against wantDescription. An empty
+// wantDescription means no finding is expected.
+func assertFinding(t *testing.T, f *audit.Finding, wantTestID, wantDescription string) {
+	t.Helper()
+	if wantDescription == "" {
+		if f != nil {
+			t.Fatalf("finding = %+v, want none", f)
+		}
+		return
+	}
+	if f == nil {
+		t.Fatal("expected a finding")
+	}
+	if f.TestID != wantTestID {
+		t.Errorf("TestID = %q, want %s", f.TestID, wantTestID)
+	}
+	if f.Description != wantDescription {
+		t.Errorf("Description = %q, want %q", f.Description, wantDescription)
 	}
 }
 
@@ -122,10 +153,8 @@ func TestPackageInstalled(t *testing.T) {
 }
 
 func TestRunCombinesBothFindings(t *testing.T) {
-	// fail2banJailLocalPath and unattendedUpgradesConfigPath are fixed
-	// absolute host paths that don't exist on a dev/CI box, so both
-	// finding constructors deterministically fall through to their
-	// "active/installed but unconfigured" branch below.
+	// No config files exist, so both finding constructors fall through to
+	// their "active/installed but unconfigured" branch.
 	runner := stubRunner(t, map[string]stubResult{
 		"nginx":              {err: binpath.ErrNotFound},
 		"systemctl":          {err: nil},
@@ -133,7 +162,7 @@ func TestRunCombinesBothFindings(t *testing.T) {
 		"unattended-upgrade": {out: "Allowed origins are: x\nNo packages found that can be upgraded unattended"},
 	})
 
-	findings, err := run(context.Background(), runner, nil)
+	findings, err := run(context.Background(), runner, nil, stubFiles(nil))
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -156,7 +185,7 @@ func TestRunInactiveAndNotInstalled(t *testing.T) {
 		"dpkg-query": {err: boom},
 	})
 
-	findings, err := run(context.Background(), runner, nil)
+	findings, err := run(context.Background(), runner, nil, stubFiles(nil))
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}

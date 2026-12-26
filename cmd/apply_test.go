@@ -29,6 +29,21 @@ func withRegistry(t *testing.T, reg map[string]fix.Fix) {
 	t.Cleanup(func() { fix.Registry = orig })
 }
 
+// withStubbedChecks keeps every registered fix but replaces its Check and
+// Warn, which read the real host (sshd_config is unreadable without root
+// on some Linux machines). Every check reports unsatisfied.
+func withStubbedChecks(t *testing.T) {
+	t.Helper()
+	reg := make(map[string]fix.Fix, len(fix.Registry))
+	for id := range fix.Registry {
+		f := fix.Registry[id]
+		f.Check = func() (bool, error) { return false, nil }
+		f.Warn = nil
+		reg[id] = f
+	}
+	withRegistry(t, reg)
+}
+
 func unsatisfiedFix(testID, description string, apply func() ([]byte, error)) fix.Fix {
 	return fix.Fix{
 		TestID:      testID,

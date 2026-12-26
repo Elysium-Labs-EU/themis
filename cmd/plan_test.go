@@ -9,6 +9,7 @@ import (
 )
 
 func TestResolveFixesCoversWholeRegistry(t *testing.T) {
+	withStubbedChecks(t)
 	planned, err := resolveFixes()
 	if err != nil {
 		t.Fatalf("resolveFixes: %v", err)
@@ -24,6 +25,7 @@ func TestResolveFixesCoversWholeRegistry(t *testing.T) {
 }
 
 func TestPlanCmdRunEPrintsSummary(t *testing.T) {
+	withStubbedChecks(t)
 	buf := &bytes.Buffer{}
 	planCmd.SetOut(buf)
 	defer planCmd.SetOut(nil)
