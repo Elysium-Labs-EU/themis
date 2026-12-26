@@ -5,80 +5,38 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"slices"
-	"strings"
 
-	"github.com/Elysium-Labs-EU/themis/internal/binpath"
 	"github.com/Elysium-Labs-EU/themis/internal/nginx"
 )
 
-// nginxFile is one config file Apply rewrote.
+// nginxFile is the rollback data for one config file the nginx fixes edit.
 type nginxFile struct {
-	Path     string `json:"path"`
-	Original []byte `json:"original"`
-	Applied  []byte `json:"applied"`
-	// Edited records that the file changed between two applies, so restoring
-	// Original would drop that change.
-	Edited bool `json:"edited,omitempty"`
+	Path    string         `json:"path"`
+	Changes []nginx.Change `json:"changes,omitempty"`
+	// Original, Applied and Edited are set in state written before edits were
+	// recorded, which holds whole files. Edited records that the file changed
+	// between two of those applies.
+	Original []byte `json:"original,omitempty"`
+	Applied  []byte `json:"applied,omitempty"`
+	Edited   bool   `json:"edited,omitempty"`
 }
 
-// readNginxConfig reads the effective config with `nginx -T`. A host
-// without nginx has an empty one.
-func readNginxConfig(outRun outputRunner) ([]nginx.Directive, error) {
-	out, err := outRun("nginx", "-T")
-	if errors.Is(err, binpath.ErrNotFound) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("nginx -T: %w: %s", err, strings.TrimSpace(out))
-	}
-	config, err := nginx.Parse(out)
-	if err != nil {
-		return nil, err
-	}
-	// sites-enabled entries and snippets are often symlinks. Resolving them
-	// shows when two names are one file.
-	nginx.RenameFiles(config, resolvedPath)
-	return config, nil
+// fileSwap is one write to a config file, with what to put back if nginx
+// rejects the result.
+type fileSwap struct {
+	path          string
+	before, after []byte
 }
 
-// resolvedPath follows symlinks. A path that cannot be resolved is returned
-// as is, so that reading it later reports the problem.
-func resolvedPath(name string) string {
-	path, err := filepath.EvalSymlinks(name)
-	if err != nil {
-		return name
-	}
-	return path
-}
+// rewriter computes the new content of one file and the changes made to it.
+type rewriter func(path, content string) (string, []nginx.Change, error)
 
-// applyNginx rewrites the files at paths, tests the config and reloads
-// nginx. It returns no revert data when there is nothing to write.
-func applyNginx(paths []string, rewrite func(file, content string) (string, error), run cmdRunner) ([]byte, error) {
-	files, err := planNginxFiles(paths, rewrite)
-	if err != nil {
-		return nil, err
-	}
-	if len(files) == 0 {
-		return nil, nil
-	}
-	data, err := json.Marshal(files)
-	if err != nil {
-		return nil, fmt.Errorf("encoding rollback data: %w", err)
-	}
-	if err := swapNginxFiles(files, run); err != nil {
-		return nil, err // the originals are back in place, so nothing to revert
-	}
-	if err := reloadNginx(run); err != nil {
-		return data, err
-	}
-	return data, nil
-}
-
-// planNginxFiles computes the new content of every file in paths.
-func planNginxFiles(paths []string, rewrite func(file, content string) (string, error)) ([]nginxFile, error) {
-	var files []nginxFile
+// rewriteNginxFiles rewrites each file, reloads nginx and returns the
+// rollback data. It returns no data when there is nothing to rewrite.
+func rewriteNginxFiles(paths []string, rewrite rewriter, run cmdRunner) ([]byte, error) {
+	records := make([]nginxFile, 0, len(paths))
+	swaps := make([]fileSwap, 0, len(paths))
 	for _, path := range paths {
 		original, existed, err := ReadFileOrEmpty(path)
 		if err != nil {
@@ -87,23 +45,37 @@ func planNginxFiles(paths []string, rewrite func(file, content string) (string, 
 		if !existed {
 			return nil, fmt.Errorf("%s disappeared", path)
 		}
-		updated, err := rewrite(path, string(original))
+		updated, changes, err := rewrite(path, string(original))
 		if err != nil {
 			return nil, err
 		}
-		files = append(files, nginxFile{Path: path, Original: original, Applied: []byte(updated)})
+		records = append(records, nginxFile{Path: path, Changes: changes})
+		swaps = append(swaps, fileSwap{path: path, before: original, after: []byte(updated)})
 	}
-	return files, nil
+	if len(records) == 0 {
+		return nil, nil
+	}
+	data, err := encodeNginxFiles(records)
+	if err != nil {
+		return nil, err
+	}
+	if err := swapNginxFiles(swaps, run); err != nil {
+		return nil, err // the previous files are back in place, so nothing to revert
+	}
+	if err := reloadNginx(run); err != nil {
+		return data, err
+	}
+	return data, nil
 }
 
-// swapNginxFiles writes each file's Applied content and tests the config.
-// If a write or `nginx -t` fails, the Original content is put back.
-func swapNginxFiles(files []nginxFile, run cmdRunner) error {
+// swapNginxFiles writes each file's new content and tests the config. If a
+// write or `nginx -t` fails, the previous content is put back.
+func swapNginxFiles(swaps []fileSwap, run cmdRunner) error {
 	var err error
 	written := 0
-	for _, f := range files {
+	for _, s := range swaps {
 		written++ // a failed write may have truncated the file, so restore it too
-		if err = writeFile(f.Path, f.Applied, 0o644); err != nil {
+		if err = writeFile(s.path, s.after, 0o644); err != nil {
 			break
 		}
 	}
@@ -113,15 +85,18 @@ func swapNginxFiles(files []nginxFile, run cmdRunner) error {
 	if err == nil {
 		return nil
 	}
-	for _, f := range files[:written] {
-		err = errors.Join(err, writeFile(f.Path, f.Original, 0o644))
+	for _, s := range swaps[:written] {
+		err = errors.Join(err, writeFile(s.path, s.before, 0o644))
 	}
 	return fmt.Errorf("new nginx config rejected, previous files restored: %w", err)
 }
 
-// reloadNginx reloads a running nginx and leaves a stopped one stopped.
-func reloadNginx(run cmdRunner) error {
-	return run("systemctl", "try-reload-or-restart", "nginx")
+func encodeNginxFiles(files []nginxFile) ([]byte, error) {
+	data, err := json.Marshal(files)
+	if err != nil {
+		return nil, fmt.Errorf("encoding rollback data: %w", err)
+	}
+	return data, nil
 }
 
 func decodeNginxFiles(data []byte) ([]nginxFile, error) {
@@ -132,8 +107,7 @@ func decodeNginxFiles(data []byte) ([]nginxFile, error) {
 	return files, nil
 }
 
-// mergeNginxFiles keeps each file's first original and latest applied
-// content across applies.
+// mergeNginxFiles adds the changes of a later apply to the recorded ones.
 func mergeNginxFiles(recorded, latest []byte) ([]byte, error) {
 	files, err := decodeNginxFiles(recorded)
 	if err != nil {
@@ -149,14 +123,41 @@ func mergeNginxFiles(recorded, latest []byte) ([]byte, error) {
 			files = append(files, n)
 			continue
 		}
-		files[i].Edited = files[i].Edited || !bytes.Equal(n.Original, files[i].Applied)
-		files[i].Applied = n.Applied
+		files[i].Changes = append(files[i].Changes, n.Changes...)
 	}
-	data, err := json.Marshal(files)
+	return encodeNginxFiles(files)
+}
+
+// fileRevert is what undoing one record does to its file.
+type fileRevert struct {
+	swap fileSwap
+	// drifted is set when restoring a whole file would discard other edits.
+	drifted bool
+}
+
+// planRevert computes the revert of one file. ok is false when there is
+// nothing to do, because the file holding the edits is gone.
+func planRevert(f *nginxFile) (revert fileRevert, ok bool, err error) {
+	current, existed, err := ReadFileOrEmpty(f.Path)
 	if err != nil {
-		return nil, fmt.Errorf("encoding rollback data: %w", err)
+		return fileRevert{}, false, err
 	}
-	return data, nil
+	if !existed {
+		if f.Original == nil {
+			return fileRevert{}, false, nil
+		}
+		return fileRevert{swap: fileSwap{path: f.Path, before: f.Original, after: f.Original}}, true, nil
+	}
+	content, err := nginx.Undo(string(current), f.Changes)
+	if err != nil {
+		return fileRevert{}, false, fmt.Errorf("%s: %w", f.Path, err)
+	}
+	revert = fileRevert{swap: fileSwap{path: f.Path, before: current, after: []byte(content)}}
+	if f.Original != nil {
+		revert.swap.after = f.Original
+		revert.drifted = f.Edited || !bytes.Equal([]byte(content), f.Applied)
+	}
+	return revert, true, nil
 }
 
 func nginxRevertWarn(data []byte) (string, bool, error) {
@@ -164,35 +165,38 @@ func nginxRevertWarn(data []byte) (string, bool, error) {
 	if err != nil {
 		return "", false, err
 	}
-	for _, f := range files {
-		if f.Edited {
-			return f.Path + " was edited between two applies — reverting would discard that edit; review it, then rerun rollback with --force to revert anyway", true, nil
+	for i := range files {
+		revert, _, err := planRevert(&files[i])
+		if errors.Is(err, nginx.ErrChangeNotFound) {
+			return err.Error() + " — --force cannot undo them, edit the file by hand", true, nil
 		}
-		msg, detected, err := driftWarning(f.Path, string(f.Applied))
-		if err != nil || detected {
-			return msg, detected, err
+		if err != nil {
+			return "", false, err
+		}
+		if revert.drifted {
+			return files[i].Path + " has changed since apply — reverting now would discard those changes; review them, then rerun rollback with --force to revert anyway", true, nil
 		}
 	}
 	return "", false, nil
 }
 
+// nginxRevert writes nothing unless every file can be reverted.
 func nginxRevert(data []byte, run cmdRunner) error {
 	files, err := decodeNginxFiles(data)
 	if err != nil {
 		return err
 	}
-	restore := make([]nginxFile, 0, len(files))
-	for _, f := range files {
-		current, existed, err := ReadFileOrEmpty(f.Path)
+	swaps := make([]fileSwap, 0, len(files))
+	for i := range files {
+		revert, ok, err := planRevert(&files[i])
 		if err != nil {
 			return err
 		}
-		if !existed {
-			current = f.Original
+		if ok {
+			swaps = append(swaps, revert.swap)
 		}
-		restore = append(restore, nginxFile{Path: f.Path, Original: current, Applied: f.Original})
 	}
-	if err := swapNginxFiles(restore, run); err != nil {
+	if err := swapNginxFiles(swaps, run); err != nil {
 		return err
 	}
 	return reloadNginx(run)

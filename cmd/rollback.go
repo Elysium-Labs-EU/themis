@@ -159,7 +159,7 @@ func revertEntry(cmd *cobra.Command, entry state.Entry, force bool) (reverted bo
 		}
 		if detected && !force {
 			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  %s %s — %s\n", ui.FixLabel("[warn]", ui.StatusWarned), ui.TextBold.Render(entry.TestID), msg)
-			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "            %s\n", ui.TextMuted.Render("skipped — review and rerun rollback with --force to revert anyway"))
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "            %s\n", ui.TextMuted.Render("skipped — review before using rollback --force"))
 			return false, nil
 		}
 	}

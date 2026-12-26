@@ -88,32 +88,34 @@ func fail2banCheck(path string, run cmdRunner) (bool, error) {
 // fail2banApply installs fail2ban if needed, patches the [sshd] jail into
 // the config at path, exempts trustedCIDR from ever being banned (if set),
 // enables the service, and returns the JSON revert state.
+//
+// The config is read before the install. Every failure after the install
+// returns the revert state with the error.
 func fail2banApply(path string, run cmdRunner, pkgInstalled pkgChecker, trustedCIDR string) ([]byte, error) {
-	wasInstalled := pkgInstalled("fail2ban")
-	if !wasInstalled {
-		if err := run("apt-get", "install", "-y", "fail2ban"); err != nil {
-			return nil, err
-		}
-	}
-	wasActive := run("systemctl", "is-active", "--quiet", "fail2ban") == nil
-	wasEnabled := run("systemctl", "is-enabled", "--quiet", "fail2ban") == nil
 	original, existed, err := ReadFileOrEmpty(path)
 	if err != nil {
 		return nil, err
 	}
-	updated := ensureSSHDJail(string(original))
-	updated = ensureIgnoreIP(updated, trustedCIDR)
-	if writeErr := writeFile(path, []byte(updated), 0o644); writeErr != nil {
-		return nil, writeErr
+	wasInstalled := pkgInstalled("fail2ban")
+	if !wasInstalled {
+		if installErr := run("apt-get", "install", "-y", "fail2ban"); installErr != nil {
+			return nil, installErr
+		}
 	}
 	state := fail2banState{
 		WasInstalled:  wasInstalled,
 		PrevConfig:    original,
 		ConfigExisted: existed,
-		WasActive:     wasActive,
-		WasEnabled:    wasEnabled,
-		TrustedCIDR:   trustedCIDR,
+		WasActive:     run("systemctl", "is-active", "--quiet", "fail2ban") == nil,
+		WasEnabled:    run("systemctl", "is-enabled", "--quiet", "fail2ban") == nil,
 	}
+	updated := ensureSSHDJail(string(original))
+	updated = ensureIgnoreIP(updated, trustedCIDR)
+	if writeErr := writeFile(path, []byte(updated), 0o644); writeErr != nil {
+		// TrustedCIDR stays empty: it never reached the config.
+		return fail2banRevertData(state), writeErr
+	}
+	state.TrustedCIDR = trustedCIDR
 	data, err := json.Marshal(state)
 	if err != nil {
 		return nil, fmt.Errorf("marshaling fail2ban revert state: %w", err)
@@ -125,6 +127,16 @@ func fail2banApply(path string, run cmdRunner, pkgInstalled pkgChecker, trustedC
 		return data, enableErr
 	}
 	return data, nil
+}
+
+// fail2banRevertData marshals state for a failed config write. A marshal
+// failure only costs the revert data: the caller's error still surfaces.
+func fail2banRevertData(state fail2banState) []byte {
+	data, err := json.Marshal(state)
+	if err != nil {
+		return nil
+	}
+	return data
 }
 
 // fail2banRevertWarn reports whether the config at path has changed since
@@ -140,7 +152,7 @@ func fail2banRevertWarn(data []byte, path string) (string, bool, error) {
 	for _, cidr := range state.LaterCIDRs {
 		wantPostApply = ensureIgnoreIP(wantPostApply, cidr)
 	}
-	return driftWarning(path, wantPostApply)
+	return driftWarning(path, wantPostApply, string(state.PrevConfig))
 }
 
 // fail2banRevert restores the config at path (or removes it if it didn't

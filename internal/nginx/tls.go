@@ -1,7 +1,6 @@
 package nginx
 
 import (
-	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -160,37 +159,30 @@ type edit struct {
 
 // Rewrite returns content, the text of file, with the report's weak
 // directives commented out and, if file holds the http block, the missing
-// ones added at its top. Pure — no I/O.
-func (r TLSReport) Rewrite(file, content string) (string, error) { //nolint:gocritic // value receiver, see Compliant
+// ones added at its top. It also returns the changes made. Pure — no I/O.
+func (r TLSReport) Rewrite(file, content string) (string, []Change, error) { //nolint:gocritic // value receiver, see Compliant
 	var edits []edit
+	next := nextMark(content)
 	for _, d := range r.Weak {
 		if d.File != file {
 			continue
 		}
-		e, ok := disable(&d, content)
+		e, ok := disable(&d, content, next)
 		if !ok {
-			return "", staleError(file)
+			return "", nil, staleError(file)
 		}
+		next++
 		edits = append(edits, e)
 	}
 	if len(r.Missing) > 0 && r.HTTP.File == file {
-		e, ok := r.insert(content)
+		e, ok := r.insert(content, next)
 		if !ok {
-			return "", staleError(file)
+			return "", nil, staleError(file)
 		}
 		edits = append(edits, e)
 	}
-	// Back to front, so earlier offsets stay valid.
-	slices.SortFunc(edits, func(a, b edit) int { return cmp.Compare(b.start, a.start) })
-	return applyEdits(content, edits), nil
-}
-
-// applyEdits applies edits, which must be ordered back to front.
-func applyEdits(content string, edits []edit) string {
-	for _, e := range edits {
-		content = content[:e.start] + e.text + content[e.end:]
-	}
-	return content
+	updated, changes := applyEdits(content, edits)
+	return updated, changes, nil
 }
 
 func staleError(file string) error {
@@ -199,33 +191,27 @@ func staleError(file string) error {
 
 // disable comments d out. ok is false when content does not hold d at its
 // recorded place.
-func disable(d *Directive, content string) (e edit, ok bool) {
+func disable(d *Directive, content string, n int) (e edit, ok bool) {
 	if d.Start < 0 || d.End > len(content) || d.Start >= d.End || !strings.HasPrefix(content[d.Start:d.End], d.Name) {
 		return edit{}, false
 	}
 	old := strings.Join(strings.Fields(content[d.Start:d.End]), " ")
-	return edit{"# themis disabled: " + old + "\n", d.Start, d.End}, true
+	return edit{"# themis disabled: " + old + " " + mark(n) + "\n", d.Start, d.End}, true
 }
 
 // insert adds the missing directives just inside the http block.
-func (r *TLSReport) insert(content string) (edit, bool) {
-	values := map[string]string{protocolsDirective: ModernProtocols, ciphersDirective: ModernCiphers}
-	lines := make([]string, 0, len(r.Missing))
-	for _, name := range r.Missing {
-		lines = append(lines, name+" "+values[name]+";")
-	}
-	return insertion(content, r.HTTP.Body, lines)
-}
-
-// insertion adds lines just past the "{" before offset body. ok is false
-// when content has no "{" there.
-func insertion(content string, body int, lines []string) (e edit, ok bool) {
-	if body <= 0 || body > len(content) || content[body-1] != '{' {
+func (r *TLSReport) insert(content string, n int) (e edit, ok bool) {
+	at := r.HTTP.Body
+	if at <= 0 || at > len(content) || content[at-1] != '{' {
 		return edit{}, false
 	}
-	added := "\n\t" + strings.Join(lines, "\n\t")
-	if body == len(content) || content[body] != '\n' {
-		added += "\n"
+	values := map[string]string{protocolsDirective: ModernProtocols, ciphersDirective: ModernCiphers}
+	var added strings.Builder
+	for _, name := range r.Missing {
+		added.WriteString("\n\t" + name + " " + values[name] + "; # " + mark(n))
 	}
-	return edit{added, body, body}, true
+	if at == len(content) || content[at] != '\n' {
+		added.WriteString("\n")
+	}
+	return edit{added.String(), at, at}, true
 }

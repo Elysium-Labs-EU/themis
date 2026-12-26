@@ -11,6 +11,7 @@ import (
 	"github.com/Elysium-Labs-EU/themis/internal/audit"
 	"github.com/Elysium-Labs-EU/themis/internal/binpath"
 	"github.com/Elysium-Labs-EU/themis/internal/fix"
+	"github.com/Elysium-Labs-EU/themis/internal/nginx"
 )
 
 func TestNginxFinding(t *testing.T) {
@@ -102,5 +103,47 @@ func TestNginxFindingsIncludeTLS(t *testing.T) {
 		if got != c.want || calls != 1 {
 			t.Errorf("%s: TLS finding = %v after %d nginx runs, want %v after 1", c.name, got, calls, c.want)
 		}
+	}
+}
+
+func TestNginxRedirectFinding(t *testing.T) {
+	cases := []struct {
+		name, conf string
+		want       []string // parts of the description; nil means no finding
+	}{
+		{"HTTP only", "server { listen 80; server_name a.com; }", nil},
+		{"unredirected", "server { listen 443 ssl; ssl_certificate c; server_name a.com; } server { listen 80; server_name a.com; }", []string{"a.com"}},
+		{"behind proxy", "set_real_ip_from 10.0.0.1; ssl_certificate c; server { listen 80; listen 443 ssl; server_name a.com; }", []string{"a.com", "proxy may be in front"}},
+	}
+	for _, c := range cases {
+		config, err := nginx.Parse("# configuration file /etc/nginx/nginx.conf:\nhttp { " + c.conf + " }")
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := nginxRedirectFinding(nginx.AssessRedirect(config, func([]string, string) error { return nil }))
+		if got == nil {
+			if c.want != nil {
+				t.Errorf("%s: no finding", c.name)
+			}
+			continue
+		}
+		if c.want == nil {
+			t.Errorf("%s: finding = %+v", c.name, got)
+		}
+		for _, part := range c.want {
+			if !strings.Contains(got.Description, part) {
+				t.Errorf("%s: description %q lacks %q", c.name, got.Description, part)
+			}
+		}
+	}
+}
+
+func TestNginxCertFinding(t *testing.T) {
+	if got := nginxCertFinding(nil); got != nil {
+		t.Errorf("finding = %+v, want none", got)
+	}
+	got := nginxCertFinding([]string{"a.com: expired"})
+	if got == nil || !strings.Contains(got.Description, "a.com: expired") {
+		t.Errorf("finding = %+v", got)
 	}
 }

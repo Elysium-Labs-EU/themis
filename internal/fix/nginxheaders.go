@@ -31,7 +31,7 @@ func nginxHeadersFixWith(outRun outputRunner, run cmdRunner) Fix {
 			if err != nil {
 				return nil, err
 			}
-			return applyNginx(report.Files(), report.Rewrite, run)
+			return rewriteNginxFiles(report.Files(), report.Rewrite, run)
 		},
 		Merge:      mergeNginxFiles,
 		RevertWarn: nginxRevertWarn,
@@ -42,7 +42,7 @@ func nginxHeadersFixWith(outRun outputRunner, run cmdRunner) Fix {
 // assessNginxHeaders reads the effective config. A host without nginx has
 // nothing to change.
 func assessNginxHeaders(outRun outputRunner) (nginx.HeadersReport, error) {
-	config, err := readNginxConfig(outRun)
+	config, err := readNginxTree(outRun)
 	if err != nil {
 		return nginx.HeadersReport{}, err
 	}

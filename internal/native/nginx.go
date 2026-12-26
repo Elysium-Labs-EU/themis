@@ -20,6 +20,9 @@ const (
 	// nginxUnknownTestID reports that nginx is present but its config could
 	// not be read, so no nginx check ran.
 	nginxUnknownTestID = "THEMIS-NGINX-UNKNOWN"
+	// nginxCertTestID reports sites not redirected because of their
+	// certificate.
+	nginxCertTestID = "THEMIS-NGINX-CERT"
 
 	nginxDumpTimeout = 30 * time.Second
 	maxNginxDump     = 4 << 20 // far above any real config
@@ -34,8 +37,12 @@ func nginxFindings(ctx context.Context, runner commandRunner, fetch httpFetcher)
 		return []audit.Finding{*unknown}
 	}
 	servers := nginx.Servers(config)
+	redirect := nginx.AssessRedirect(config, fix.CertificateCheck())
 	var findings []audit.Finding
-	for _, f := range []*audit.Finding{nginxServersFinding(servers), nginxCSPFinding(servers), nginxTLSFinding(config), nginxHeadersFinding(config)} {
+	for _, f := range []*audit.Finding{
+		nginxServersFinding(servers), nginxCSPFinding(servers), nginxTLSFinding(config),
+		nginxHeadersFinding(config), nginxRedirectFinding(redirect), nginxCertFinding(redirect.Skipped),
+	} {
 		if f != nil {
 			findings = append(findings, *f)
 		}
@@ -94,6 +101,50 @@ func nginxHeadersFinding(config []nginx.Directive) *audit.Finding {
 		Description: "nginx does not add all of X-Content-Type-Options, X-Frame-Options and Referrer-Policy (the application may set them itself)",
 		Details:     "-",
 		Solution:    "-",
+		Kind:        "suggestion",
+		Source:      "themis",
+	}
+}
+
+// nginxRedirectFinding reports THEMIS-NGINX-REDIRECT when a site served over
+// HTTPS still answers over plain HTTP. Pure — no I/O.
+func nginxRedirectFinding(report nginx.RedirectReport) *audit.Finding {
+	if report.Compliant() {
+		return nil
+	}
+	var names []string
+	for i := range report.Redirects {
+		for _, n := range report.Redirects[i].Names {
+			names = appendNew(names, n)
+		}
+	}
+	list := printable(strings.Join(names, ", "), maxSiteEntry)
+	description := "nginx serves these HTTPS sites over plain HTTP without redirecting: " + list
+	if len(report.Proxy) > 0 {
+		description += " (a TLS-terminating proxy may be in front: " + strings.Join(report.Proxy, ", ") + ")"
+	}
+	return &audit.Finding{
+		TestID:      fix.NginxRedirectTestID,
+		Description: description,
+		Details:     list,
+		Solution:    "-",
+		Kind:        "suggestion",
+		Source:      "themis",
+	}
+}
+
+// nginxCertFinding reports the sites left without a redirect because their
+// certificate is not good. Pure — no I/O.
+func nginxCertFinding(skipped []string) *audit.Finding {
+	if len(skipped) == 0 {
+		return nil
+	}
+	list := printable(strings.Join(skipped, "; "), 2*maxSiteEntry)
+	return &audit.Finding{
+		TestID:      nginxCertTestID,
+		Description: "no HTTP to HTTPS redirect for sites whose certificate is not good: " + list,
+		Details:     list,
+		Solution:    "install a certificate that covers the name, is not expired and chains to a trusted root",
 		Kind:        "suggestion",
 		Source:      "themis",
 	}

@@ -13,9 +13,12 @@ func rewriteHeaders(t *testing.T, content string) (string, HeadersReport) {
 		t.Fatalf("Parse: %v", err)
 	}
 	report := AssessHeaders(config)
-	out, err := report.Rewrite("/etc/nginx/nginx.conf", content)
+	out, changes, err := report.Rewrite("/etc/nginx/nginx.conf", content)
 	if err != nil {
 		t.Fatalf("Rewrite: %v", err)
+	}
+	if undone, err := Undo(out, changes); err != nil || undone != content {
+		t.Errorf("Undo = %q, %v; want the original", undone, err)
 	}
 	return out, report
 }
@@ -131,7 +134,7 @@ func TestAssessHeadersSharedSnippet(t *testing.T) {
 		t.Fatal(err)
 	}
 	report := AssessHeaders(config)
-	out, err := report.Rewrite("/etc/nginx/s.conf", snippet)
+	out, _, err := report.Rewrite("/etc/nginx/s.conf", snippet)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +144,7 @@ func TestAssessHeadersSharedSnippet(t *testing.T) {
 	if want := []string{"/etc/nginx/nginx.conf", "/etc/nginx/s.conf"}; !slices.Equal(report.Files(), want) {
 		t.Errorf("Files = %q, want %q", report.Files(), want)
 	}
-	if _, err := report.Rewrite("/etc/nginx/s.conf", "changed"); err == nil {
+	if _, _, err := report.Rewrite("/etc/nginx/s.conf", "changed"); err == nil {
 		t.Error("Rewrite accepted stale content")
 	}
 }

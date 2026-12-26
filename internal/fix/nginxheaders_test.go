@@ -2,6 +2,8 @@ package fix
 
 import (
 	"errors"
+	"fmt"
+	"os"
 	"strings"
 	"testing"
 )
@@ -40,31 +42,72 @@ func TestNginxHeadersApplyRejected(t *testing.T) {
 	f.assertOriginal(t)
 }
 
-// Both nginx fixes edit one file. Rollback unwinds them in reverse order.
-func TestNginxHeadersThenTLSRevert(t *testing.T) {
+// The TLS and redirect fixes edit the same files. Each rolls back its own
+// edits, alone and in either order, and hand edits stay.
+func TestNginxHeadersSharedRollback(t *testing.T) {
+	site := strings.Replace(redirectSite, "listen 443 ssl;", "listen 443 ssl;\n\tssl_protocols TLSv1.1;", 1)
+	const byHand = "# added by hand\n"
+	for name, other := range map[string]func(*fakeNginx) Fix{"TLS": (*fakeNginx).fix, "redirect": (*fakeNginx).redirectFix} {
+		for _, headersFirst := range []bool{true, false} {
+			for _, revertHeadersFirst := range []bool{true, false} {
+				t.Run(fmt.Sprintf("%s applied first %v reverted first %v", name, headersFirst, revertHeadersFirst), func(t *testing.T) {
+					f := newRedirectFake(t, site)
+					fixes := []Fix{f.headersFix(), other(f)}
+					order := []int{0, 1}
+					if !headersFirst {
+						order = []int{1, 0}
+					}
+					data := make([][]byte, len(fixes))
+					for _, i := range order {
+						data[i] = mustApply(t, fixes[i], nil)
+					}
+					content, err := os.ReadFile(f.site)
+					if err != nil {
+						t.Fatal(err)
+					}
+					seedFile(t, f.site, string(content)+byHand)
+
+					order = []int{0, 1}
+					if !revertHeadersFirst {
+						order = []int{1, 0}
+					}
+					for n, i := range order {
+						assertRevertWarn(t, fixes[i], data[i], false)
+						if err := fixes[i].Revert(data[i]); err != nil {
+							t.Fatalf("%s Revert: %v", fixes[i].TestID, err)
+						}
+						if n == 0 {
+							checkSatisfied(t, &fixes[1-i], true)
+						}
+					}
+					assertContent(t, f.site, site+byHand)
+					assertContent(t, f.main, fakeMain)
+				})
+			}
+		}
+	}
+}
+
+// A second apply adds to the record, and one rollback removes both.
+func TestNginxHeadersSecondApply(t *testing.T) {
 	f := newFakeNginx(t)
-	headers, tls := f.headersFix(), f.fix()
-	first, err := headers.Apply()
+	fx := f.headersFix()
+	first := mustApply(t, fx, nil)
+	content, err := os.ReadFile(f.site)
 	if err != nil {
-		t.Fatalf("headers Apply: %v", err)
+		t.Fatal(err)
 	}
-	second, err := tls.Apply()
+	const added = "server {\n\tadd_header X-Test 1;\n}\n"
+	seedFile(t, f.site, string(content)+added)
+	merged, err := fx.Merge(first, mustApply(t, fx, nil))
 	if err != nil {
-		t.Fatalf("TLS Apply: %v", err)
+		t.Fatalf("Merge: %v", err)
 	}
-	checkSatisfied(t, &headers, true)
-	for _, step := range []struct {
-		fix  *Fix
-		data []byte
-	}{{&tls, second}, {&headers, first}} {
-		if msg, detected, err := step.fix.RevertWarn(step.data); err != nil || detected {
-			t.Fatalf("%s RevertWarn = %q, %v", step.fix.TestID, msg, err)
-		}
-		if err := step.fix.Revert(step.data); err != nil {
-			t.Fatalf("%s Revert: %v", step.fix.TestID, err)
-		}
+	if err := fx.Revert(merged); err != nil {
+		t.Fatalf("Revert: %v", err)
 	}
-	f.assertOriginal(t)
+	assertContent(t, f.site, fakeSite+added)
+	assertContent(t, f.main, fakeMain)
 }
 
 func TestNginxHeadersUnreadableConfig(t *testing.T) {

@@ -8,4 +8,5 @@ const (
 	UnattendedUpgradesTestID = "THEMIS-UNATTENDED-UPGRADES"
 	NginxHeadersTestID       = "THEMIS-NGINX-HEADERS"
 	NginxTLSTestID           = "THEMIS-NGINX-TLS"
+	NginxRedirectTestID      = "THEMIS-NGINX-REDIRECT"
 )

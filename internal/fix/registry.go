@@ -59,4 +59,5 @@ var Registry = map[string]Fix{
 	Fail2banTestID:        fail2banFix(),
 	NginxTLSTestID:        nginxTLSFix(),
 	NginxHeadersTestID:    nginxHeadersFix(),
+	NginxRedirectTestID:   nginxRedirectFix(),
 }

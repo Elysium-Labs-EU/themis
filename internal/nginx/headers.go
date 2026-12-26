@@ -1,7 +1,7 @@
 package nginx
 
 import (
-	"cmp"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -182,9 +182,28 @@ func missingMaps(http []Directive, blocks []headerBlock) []securityHeader {
 }
 
 // Rewrite returns content, the text of file, with the missing statements
-// added at the top of each block of that file. Pure — no I/O.
-func (r HeadersReport) Rewrite(file, content string) (string, error) { //nolint:gocritic // value receiver, see Compliant
-	added := map[int][]string{} // offset just past "{" to the lines to add
+// added at the top of each block of that file, and the changes made. Pure —
+// no I/O.
+func (r HeadersReport) Rewrite(file, content string) (string, []Change, error) { //nolint:gocritic // value receiver, see Compliant
+	added := r.additions(file)
+	edits := make([]edit, 0, len(added))
+	next := nextMark(content)
+	for _, body := range slices.Sorted(maps.Keys(added)) {
+		e, ok := insertion(content, body, added[body], next)
+		if !ok {
+			return "", nil, staleError(file)
+		}
+		next++
+		edits = append(edits, e)
+	}
+	updated, changes := applyEdits(content, edits)
+	return updated, changes, nil
+}
+
+// additions maps the offset just past a "{" in file to the lines to add
+// there.
+func (r HeadersReport) additions(file string) map[int][]string { //nolint:gocritic // value receiver, see Compliant
+	added := map[int][]string{}
 	if r.http.File == file {
 		for _, h := range r.maps {
 			added[r.http.Body] = append(added[r.http.Body], "map "+h.upstream+" "+h.variable+" { '' "+h.value+"; }")
@@ -201,14 +220,19 @@ func (r HeadersReport) Rewrite(file, content string) (string, error) { //nolint:
 			}
 		}
 	}
-	edits := make([]edit, 0, len(added))
-	for body, lines := range added {
-		e, ok := insertion(content, body, lines)
-		if !ok {
-			return "", staleError(file)
-		}
-		edits = append(edits, e)
+	return added
+}
+
+// insertion adds lines just past the "{" before offset body, marked with n so
+// that rollback finds this text and no other. ok is false when content has no
+// "{" there.
+func insertion(content string, body int, lines []string, n int) (e edit, ok bool) {
+	if body <= 0 || body > len(content) || content[body-1] != '{' {
+		return edit{}, false
 	}
-	slices.SortFunc(edits, func(a, b edit) int { return cmp.Compare(b.start, a.start) })
-	return applyEdits(content, edits), nil
+	added := "\n\t" + strings.Join(lines, "\n\t") + " # " + mark(n)
+	if body == len(content) || content[body] != '\n' {
+		added += "\n"
+	}
+	return edit{added, body, body}, true
 }
