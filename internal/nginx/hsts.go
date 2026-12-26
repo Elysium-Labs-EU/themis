@@ -278,61 +278,13 @@ func redirectBlockers(servers []Directive, tlsSockets map[listenAddr]bool, name 
 			blocks = named
 		}
 		for i := range blocks {
-			if !redirectsAll(blocks[i].Block, name) {
-				reasons = append(reasons, "plain HTTP on "+net.JoinHostPort(socket.host, socket.port)+" is not redirected (listen at "+at(listenFor(&blocks[i], socket))+")")
+			if state := httpsRedirect(blocks[i].Block, name); state != redirectAll {
+				reasons = append(reasons, "plain HTTP on "+net.JoinHostPort(socket.host, socket.port)+" "+state.problem()+" (listen at "+at(listenFor(&blocks[i], socket))+")")
 			}
 		}
 	}
 	slices.Sort(reasons)
 	return slices.Compact(reasons)
-}
-
-// redirectsAll reports whether the block sends every request for name to
-// HTTPS: by a statement at server level or in an "if" on the host or scheme,
-// or by "location /" when every other location redirects too. ACME challenges
-// may stay on HTTP.
-func redirectsAll(block []Directive, name string) bool {
-	for _, d := range block {
-		switch {
-		case d.Name == "if" && coversName(d.Args, name) && slices.ContainsFunc(d.Block, isHTTPSRedirect), isHTTPSRedirect(d):
-			return true
-		case servesContent(d), d.Name == "if" && slices.ContainsFunc(d.Block, servesContent):
-			return false // it answers some request before any redirect does
-		}
-	}
-	root := false
-	for _, d := range block {
-		if d.Name != "location" || len(d.Args) == 0 || strings.HasPrefix(d.Args[len(d.Args)-1], "/.well-known/acme-challenge") {
-			continue
-		}
-		nested := slices.ContainsFunc(d.Block, func(c Directive) bool { return c.Name == "location" })
-		if nested || !slices.ContainsFunc(d.Block, isHTTPSRedirect) {
-			return false
-		}
-		root = root || slices.Equal(d.Args, []string{"/"})
-	}
-	return root
-}
-
-func isHTTPSRedirect(d Directive) bool { //nolint:gocritic // signature of slices.ContainsFunc
-	switch {
-	case d.Name == "return" && len(d.Args) > 0:
-		return strings.HasPrefix(d.Args[len(d.Args)-1], "https://")
-	case d.Name == "rewrite" && len(d.Args) > 1:
-		return (d.Args[0] == "^" || d.Args[0] == "^(.*)$") && strings.HasPrefix(d.Args[1], "https://")
-	default:
-		return false
-	}
-}
-
-// servesContent reports whether d is a return that answers with something
-// other than a redirect to HTTPS or an error.
-func servesContent(d Directive) bool { //nolint:gocritic // signature of slices.ContainsFunc
-	if d.Name != "return" || len(d.Args) == 0 || isHTTPSRedirect(d) {
-		return false
-	}
-	code := d.Args[0]
-	return len(code) != 3 || (code[0] != '4' && code[0] != '5')
 }
 
 // coversName reports whether the condition of an "if" holds for plain HTTP
@@ -343,12 +295,13 @@ func coversName(condition []string, name string) bool {
 	switch {
 	case strings.HasPrefix(text, "$host = "), strings.HasPrefix(text, "$http_host = "):
 		_, host, _ := strings.Cut(text, "= ")
-		return strings.EqualFold(host, name)
+		// nginx compares case, and the host of a request is in lower case.
+		return host == name
 	case text == "$scheme = http", text == "$scheme != https":
 		return true
 	case strings.HasPrefix(text, guardVariable+" ~ "):
-		_, names, ok := strings.Cut(text, "^http:(?:")
-		names, _, closed := strings.Cut(names, ")/")
+		_, names, ok := strings.Cut(text, guardOpen)
+		names, _, closed := strings.Cut(names, guardClose)
 		return ok && closed && slices.Contains(strings.Split(names, "|"), regexp.QuoteMeta(name))
 	default:
 		return false

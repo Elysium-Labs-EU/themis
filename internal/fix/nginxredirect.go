@@ -20,6 +20,13 @@ func nginxRedirectFixWith(outRun outputRunner, run cmdRunner, check nginx.CertCh
 	return Fix{
 		TestID:      NginxRedirectTestID,
 		Description: "redirect HTTP to HTTPS in nginx for sites already served over HTTPS (ACME challenges stay on HTTP)",
+		Skipped: func() []string {
+			report, err := assessNginxRedirect(outRun, check)
+			if err != nil {
+				return nil // Warn reports it
+			}
+			return report.Partial
+		},
 		Check: func() (bool, error) {
 			report, err := assessNginxRedirect(outRun, check)
 			if err != nil {

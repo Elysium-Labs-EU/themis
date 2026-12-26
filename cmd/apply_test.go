@@ -700,3 +700,20 @@ func TestApplyOptInAndSkipped(t *testing.T) {
 		}
 	}
 }
+
+// A fix held back by a warning is not reported as satisfied.
+func TestApplyWarnedFixIsNotSatisfied(t *testing.T) {
+	f := unsatisfiedFix("A-FIX", "warned fix", nil)
+	f.Warn = func() (string, bool, error) { return "look first", true, nil }
+	withRegistry(t, map[string]fix.Fix{"A-FIX": f})
+
+	out := &bytes.Buffer{}
+	applyCmd.SetOut(out)
+	defer applyCmd.SetOut(nil)
+	if err := runApply(applyCmd, filepath.Join(t.TempDir(), "state.json")); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), "already satisfied") || !strings.Contains(out.String(), "nothing applied") {
+		t.Errorf("output = %q; a warned fix must not read as satisfied", out.String())
+	}
+}

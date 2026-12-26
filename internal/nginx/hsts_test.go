@@ -209,3 +209,29 @@ func TestAssessHSTSSkipped(t *testing.T) {
 		t.Errorf("Skipped = %q, want the certificate problem", got)
 	}
 }
+
+// Statements that answer a request, or end rewriting, before the redirect.
+func TestAssessHSTSNotEveryRequestRedirected(t *testing.T) {
+	const redirect = "return 301 https://$host$request_uri;"
+	for _, statements := range []string{
+		"rewrite ^ /i last; " + redirect,
+		"rewrite ^ /i break; " + redirect,
+		"break; " + redirect,
+		"if ($uri = /x) { rewrite ^ /i last; } " + redirect,
+		"location / { rewrite ^ /i last; " + redirect + " }",
+		"rewrite ^/x http://a.com/y permanent; " + redirect,
+		"return 200 https://a.com;",
+		"location /x { " + redirect + " }",
+		"return 404; " + redirect,
+		"return 444; location / { " + redirect + " }",
+		"if ($scheme = http) { return 403; } " + redirect,
+		"if ($host = a.com) { return 404; } " + redirect,
+		"if ($host = A.com) { " + redirect + " }",
+	} {
+		servers := hstsTLS + "server { listen 80; server_name a.com; " + statements + " }\n"
+		report := assessHSTS(t, servers, nil)
+		if !report.Compliant() || len(report.Skipped) != 1 {
+			t.Errorf("%s: compliant = %v, skipped = %q, want the site skipped", statements, report.Compliant(), report.Skipped)
+		}
+	}
+}

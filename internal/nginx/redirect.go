@@ -34,16 +34,19 @@ type RedirectReport struct {
 	// Skipped names each HTTPS site left alone because of its certificate,
 	// with the reason.
 	Skipped []string
+	// Partial are the names whose block redirects only some requests. Such a
+	// block is not edited.
+	Partial []string
 	// Proxy holds the signs that something in front of nginx terminates TLS
 	// and connects over HTTP. A redirect would then loop.
 	Proxy []string
 }
 
 // Compliant reports whether nothing needs to change.
-func (r RedirectReport) Compliant() bool { return len(r.Redirects) == 0 }
+func (r RedirectReport) Compliant() bool { return len(r.Redirects) == 0 } //nolint:gocritic // value receiver, like the other reports
 
 // Files lists the files Rewrite changes, each once.
-func (r RedirectReport) Files() []string {
+func (r RedirectReport) Files() []string { //nolint:gocritic // value receiver, see Compliant
 	var files []string
 	for i := range r.Redirects {
 		files = append(files, r.Redirects[i].Server.File)
@@ -58,6 +61,13 @@ type CertCheck func(files []string, name string) error
 
 // guardVariable is the variable the redirect is matched in.
 const guardVariable = "$themis_https"
+
+// guardOpen and guardClose surround the names in the pattern themis matches
+// guardVariable against. redirectBlock writes them and coversName reads them.
+const (
+	guardOpen  = "^http:(?:"
+	guardClose = ")/"
+)
 
 // listenAddr is one listen directive of a server block.
 type listenAddr struct {
@@ -80,11 +90,13 @@ func AssessRedirect(config []Directive, check CertCheck) RedirectReport {
 	for i := range servers {
 		s := &servers[i]
 		at := position{s.File, s.Start}
-		if seen[at] || !answersHTTP(s.Block, tlsSockets) || redirectsToHTTPS(s.Block) || refuses(s.Block) {
+		if seen[at] || !answersHTTP(s.Block, tlsSockets) || refuses(s.Block) {
 			continue
 		}
 		names, skipped := splitNames(serverNames(s.Block), secure)
 		report.Skipped = append(report.Skipped, skipped...)
+		names, partial := notRedirected(s, names)
+		report.Partial = append(report.Partial, partial...)
 		if len(names) == 0 {
 			continue
 		}
@@ -93,10 +105,27 @@ func AssessRedirect(config []Directive, check CertCheck) RedirectReport {
 	}
 	slices.Sort(report.Skipped)
 	report.Skipped = slices.Compact(report.Skipped)
+	slices.Sort(report.Partial)
+	report.Partial = slices.Compact(report.Partial)
 	if len(report.Redirects) > 0 {
 		report.Proxy = proxySigns(config)
 	}
 	return report
+}
+
+// notRedirected divides names into those the block does not redirect at all,
+// and the problem of each it redirects only in part.
+func notRedirected(server *Directive, names []string) (none, partial []string) {
+	for _, n := range names {
+		switch state := httpsRedirect(server.Block, n); state {
+		case redirectNone:
+			none = append(none, n)
+		case redirectSome:
+			partial = append(partial, n+": plain HTTP "+state.problem()+" (server block at "+at(server)+")")
+		case redirectAll:
+		}
+	}
+	return none, partial
 }
 
 // httpServers returns the http block and its server blocks.
@@ -278,11 +307,6 @@ func answersHTTP(block []Directive, tlsSockets map[listenAddr]bool) bool {
 	})
 }
 
-// redirectsToHTTPS reports whether the block already sends some request to
-// HTTPS. A hand-written redirect is not second-guessed, whatever its
-// condition.
-func redirectsToHTTPS(block []Directive) bool { return redirectsTo(block, "https") }
-
 // redirectsTo reports whether a return or rewrite anywhere in block targets a
 // URL with the scheme.
 func redirectsTo(block []Directive, scheme string) bool {
@@ -382,7 +406,7 @@ func isOwnHTTP(target string) bool {
 // of each reported server block in that file, and the changes made. Requests
 // for other names, over HTTPS, and for ACME HTTP-01 challenges are not
 // redirected. Pure — no I/O.
-func (r RedirectReport) Rewrite(file, content string) (string, []Change, error) {
+func (r RedirectReport) Rewrite(file, content string) (string, []Change, error) { //nolint:gocritic // value receiver, see Compliant
 	var edits []edit
 	next := nextMark(content)
 	for i := range r.Redirects {
@@ -422,7 +446,7 @@ func redirectBlock(names []string, n int) string {
 			group = append(group, regexp.QuoteMeta(names[0]))
 			names = names[1:]
 		}
-		b.WriteString("\n\tif (" + guardVariable + " ~ \"^http:(?:" + strings.Join(group, "|") + ")/(?!\\.well-known/acme-challenge/)\") {")
+		b.WriteString("\n\tif (" + guardVariable + " ~ \"" + guardOpen + strings.Join(group, "|") + guardClose + "(?!\\.well-known/acme-challenge/)\") {")
 		b.WriteString("\n\t\treturn 301 https://$host$request_uri;\n\t}")
 	}
 	return b.String()

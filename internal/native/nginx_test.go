@@ -166,3 +166,15 @@ func TestNginxHSTSSkippedFinding(t *testing.T) {
 		t.Errorf("finding = %+v", f)
 	}
 }
+
+func TestNginxRedirectReportFindings(t *testing.T) {
+	var got []string
+	for _, f := range nginxRedirectFindings(nginx.RedirectReport{Partial: []string{"a.com: partial"}}) {
+		if f != nil {
+			got = append(got, f.TestID+" "+f.Description)
+		}
+	}
+	if len(got) != 1 || !strings.HasPrefix(got[0], nginxPartialTestID) || !strings.Contains(got[0], "a.com") {
+		t.Errorf("findings = %q, want the partial redirect", got)
+	}
+}

@@ -195,3 +195,23 @@ func TestUndo(t *testing.T) {
 		t.Errorf("nextMark = %d", n)
 	}
 }
+
+// A block that redirects not redirect every request is neither done nor edited. The
+// operator is told, in the words HSTS uses.
+func TestAssessRedirectPartial(t *testing.T) {
+	for _, statement := range []string{
+		"location /x { return 301 https://a.com$request_uri; }",
+		"return 200 https://a.com;",
+		"if ($arg_x = 1) { return 301 https://a.com; }",
+	} {
+		servers := "ssl_certificate c.pem;\n" + tlsSite + "server { listen 80; server_name a.com; " + statement + " }\n"
+		report := assessRedirect(t, servers)
+		if len(report.Redirects) != 0 || len(report.Partial) != 1 || !strings.Contains(report.Partial[0], "not redirect every request") {
+			t.Errorf("%s: redirects = %d, partial = %q", statement, len(report.Redirects), report.Partial)
+		}
+		hsts := assessHSTS(t, hstsTLS+"server { listen 80; server_name a.com; "+statement+" }\n", nil)
+		if len(hsts.Skipped) != 1 || !strings.Contains(hsts.Skipped[0], "not redirect every request") {
+			t.Errorf("%s: hsts skipped = %q", statement, hsts.Skipped)
+		}
+	}
+}

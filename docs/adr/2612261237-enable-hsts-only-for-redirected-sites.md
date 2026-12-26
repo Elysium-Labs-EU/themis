@@ -13,6 +13,7 @@ Status: Accepted
 
 - Send the header only for a name that is served over HTTPS on port 443. Every TLS server block that can answer for it, by exact or wildcard name, on any port or address, must have a good certificate.
 - Plain HTTP must be redirected on every socket that other hosts can reach, port 80 being one of them. On each socket the blocks naming the site must redirect, or every block there when none names it. A redirect of some paths only, or one behind a `return` that answers first, does not count, but ACME challenges may stay on HTTP.
+- The redirect fix and HSTS read one result for each server block and name: all requests redirected, only some, or none. The redirect fix adds its redirect only for none. It does not edit a block that redirects only some, and names it for the operator to fix. This also applies to a `return` or `rewrite` that can answer before the redirect, an error `return` for every plain request included.
 - Never turn HSTS on unasked: `apply` enables it only with `--hsts`, so a plain or scheduled run does not.
 - Stay strict, and name each site that cannot get the header with what blocks it, in `plan`, `apply` and `check`.
 - Do not track a site after enabling it. A later loss of its redirect or certificate is outside this fix.
@@ -35,7 +36,7 @@ Status: Accepted
 
 - The redirect and HSTS are not enabled in one `apply` run, because fixes are assessed before any of them runs.
 - A new site does not get the header until `apply --hsts` is run again.
-- A redirect written in a form the fix does not recognize leaves that site without HSTS.
+- A redirect written in a form the fix does not recognize leaves that site without HSTS. The redirect fix reports it when the block holds a literal `https://` target, and otherwise treats the block as not redirected.
 - An unrelated plain listener on another port or address, such as a default site on IPv6, keeps every site it could answer for without HSTS.
 - A site that loses its redirect or certificate keeps the header. This is deliberate.
 - A TLS socket where no block names the site is not checked for a certificate, and regex server names are not matched.

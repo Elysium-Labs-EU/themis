@@ -147,7 +147,7 @@ func printSkipped(out io.Writer, testID string, skipped []string) {
 // checkApplyWarn runs warn (a Fix's Warn field, if set) and reports whether
 // applyPlannedFix should stop here without applying: stop is true when warn
 // itself failed (outcome outcomeFailed) or detected something the operator
-// hasn't --force'd past (outcome outcomeSkipped). stop is false — proceed to
+// hasn't --force'd past (outcome outcomeHeld). stop is false — proceed to
 // apply — when there's nothing to warn about.
 func checkApplyWarn(cmd *cobra.Command, warn func() (string, bool, error), testID string) (outcome applyOutcome, stop bool) {
 	if warn == nil {
@@ -161,7 +161,7 @@ func checkApplyWarn(cmd *cobra.Command, warn func() (string, bool, error), testI
 	if detected && !applyForce {
 		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  %s %s — %s\n", ui.FixLabel("[warn]", ui.StatusWarned), ui.TextBold.Render(testID), msg)
 		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "           %s\n", ui.TextMuted.Render("skipped — review and rerun with --force to apply anyway"))
-		return outcomeSkipped, true
+		return outcomeHeld, true
 	}
 	return outcomeSkipped, false
 }
