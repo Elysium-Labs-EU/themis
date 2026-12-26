@@ -89,6 +89,11 @@ jobs:
       - name: Run integration tests
         run: go test ./... -tags integration -v -count=1
 
+      # The step above does not run as root, so the osquery and sshd tests
+      # skip there. This runs them as root and turns a skip into a failure.
+      - name: Run osquery integration tests as root
+        run: go test ./internal/osquery/ -tags integration -v -count=1 -exec "sudo env THEMIS_INTEGRATION_REQUIRE=1"
+
   signing-key-sync:
     name: Signing Key Sync
     runs-on: ubuntu-latest

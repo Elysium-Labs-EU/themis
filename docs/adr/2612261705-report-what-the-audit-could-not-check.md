@@ -34,4 +34,4 @@ Status: Accepted
 - Exit 0 does not mean that every applied fix was verified. A script that needs that must read `unverified`.
 - `check` prints a report for a user without root, headed by the failed Lynis audit, instead of only an error.
 - The SSH fixes read only `sshd_config`. Until they also ask sshd, a drop-in can be reported as drift while the fix counts as satisfied and `apply` changes nothing. The drift is the correct answer, and its message says where to look.
-- Tests with hand-written rows cannot show a missing table, so an integration test runs every query on a real osquery, and CI installs it.
+- Tests with hand-written rows cannot show a missing table, so an integration test runs every query on a real osquery, and CI installs it and runs that test as root.

@@ -11,20 +11,25 @@ import (
 )
 
 // Integration tests here run the real osqueryi binary, because hand-written
-// rows cannot show that a table or column does not exist. They skip when
-// it is missing: install it with `task orb:osquery-install`. CI
-// installs it, so they always run there.
+// rows cannot show that a table or column does not exist. They skip without
+// root or when a binary is missing (`task orb:osquery-install` installs
+// osquery), unless THEMIS_INTEGRATION_REQUIRE is set, as CI does: then they
+// fail.
 
 func requireRootAnd(t *testing.T, name string) {
 	t.Helper()
+	skip := t.Skipf
+	if os.Getenv("THEMIS_INTEGRATION_REQUIRE") != "" {
+		skip = t.Fatalf
+	}
 	if runtime.GOOS != "linux" {
-		t.Skip("requires Linux")
+		skip("requires Linux")
 	}
 	if os.Geteuid() != 0 {
-		t.Skip("requires root")
+		skip("requires root")
 	}
 	if _, err := binpath.Resolve(name); err != nil {
-		t.Skipf("%s not installed in a trusted dir", name)
+		skip("%s not installed in a trusted dir", name)
 	}
 }
 
