@@ -2,6 +2,9 @@ package fix
 
 import "github.com/Elysium-Labs-EU/themis/internal/nginx"
 
+// HSTSFlag is the `apply` flag that turns the HSTS fix on.
+const HSTSFlag = "hsts"
+
 func nginxHSTSFix() Fix {
 	return nginxHSTSFixWith(runCmdOutput, runCmd, CertificateCheck())
 }
@@ -11,8 +14,16 @@ func nginxHSTSFix() Fix {
 func nginxHSTSFixWith(outRun outputRunner, run cmdRunner, check nginx.CertCheck) Fix {
 	return Fix{
 		TestID:      NginxHSTSTestID,
-		Description: "send Strict-Transport-Security (max-age " + nginx.HSTSMaxAge + " seconds) from nginx for HTTPS sites that already redirect HTTP",
-		Notice:      "rollback cannot clear a policy browsers have already cached: they keep refusing plain HTTP and certificate errors for these sites until max-age (" + nginx.HSTSMaxAge + " seconds) has passed since their last visit",
+		Description: "send Strict-Transport-Security (max-age " + nginx.HSTSMaxAge + " seconds) from nginx for HTTPS sites that already redirect HTTP (only with apply --hsts)",
+		OptIn:       HSTSFlag,
+		Skipped: func() []string {
+			report, err := assessNginxHSTS(outRun, check)
+			if err != nil {
+				return nil // Warn reports it
+			}
+			return report.Skipped
+		},
+		Notice: "rollback cannot clear a policy browsers have already cached: they keep refusing plain HTTP and certificate errors for these sites until max-age (" + nginx.HSTSMaxAge + " seconds) has passed since their last visit",
 		Check: func() (bool, error) {
 			report, err := assessNginxHSTS(outRun, check)
 			if err != nil {

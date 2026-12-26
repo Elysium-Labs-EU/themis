@@ -172,3 +172,14 @@ func TestNginxHSTSUnreadableConfig(t *testing.T) {
 		t.Errorf("Notice = %q", readable.Notice)
 	}
 }
+
+func TestNginxHSTSSkippedAndOptIn(t *testing.T) {
+	blocked := newRedirectFake(t, redirectSite).hstsFix()
+	checkSatisfied(t, &blocked, true)
+	if got := blocked.Skipped(); len(got) != 1 || !strings.HasPrefix(got[0], "a.com: ") {
+		t.Errorf("Skipped = %q, want the blocked site", got)
+	}
+	if blocked.OptIn != HSTSFlag {
+		t.Errorf("OptIn = %q; HSTS must never be applied unasked", blocked.OptIn)
+	}
+}

@@ -34,6 +34,12 @@ func parseFile(file, text string) ([]Directive, error) {
 	if len(rest) > 0 {
 		return nil, errors.New(`unexpected "}"`)
 	}
+	// walk visits in document order, so lines are counted once.
+	line, counted := 1, 0
+	walk(directives, func(d *Directive) {
+		line += strings.Count(text[counted:d.Start], "\n")
+		counted, d.Line = d.Start, line
+	})
 	return directives, nil
 }
 

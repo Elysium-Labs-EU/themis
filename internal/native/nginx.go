@@ -26,7 +26,10 @@ const (
 
 	nginxDumpTimeout = 30 * time.Second
 	maxNginxDump     = 4 << 20 // far above any real config
-	maxListedServers = 10
+	// nginxHSTSSkippedTestID reports sites that cannot get HSTS.
+	nginxHSTSSkippedTestID = "THEMIS-NGINX-HSTS-SKIPPED"
+	maxListedSkips         = 5 // keeps the list under checkreport's field limit
+	maxListedServers       = 10
 )
 
 // nginxFindings runs every check that needs the effective nginx config. It
@@ -38,10 +41,11 @@ func nginxFindings(ctx context.Context, runner commandRunner, fetch httpFetcher)
 	}
 	servers := nginx.Servers(config)
 	redirect := nginx.AssessRedirect(config, fix.CertificateCheck())
+	hsts := nginx.AssessHSTS(config, fix.CertificateCheck())
 	var findings []audit.Finding
 	for _, f := range []*audit.Finding{
 		nginxServersFinding(servers), nginxCSPFinding(servers), nginxTLSFinding(config),
-		nginxHeadersFinding(config), nginxHSTSFinding(nginx.AssessHSTS(config, fix.CertificateCheck()).Compliant()),
+		nginxHeadersFinding(config), nginxHSTSFinding(hsts.Compliant()), nginxHSTSSkippedFinding(hsts.Skipped),
 		nginxRedirectFinding(redirect), nginxCertFinding(redirect.Skipped),
 	} {
 		if f != nil {
@@ -115,9 +119,30 @@ func nginxHSTSFinding(compliant bool) *audit.Finding {
 	}
 	return &audit.Finding{
 		TestID:      fix.NginxHSTSTestID,
-		Description: "nginx does not send Strict-Transport-Security for every HTTPS site that redirects HTTP",
+		Description: "nginx does not send Strict-Transport-Security for every HTTPS site that redirects HTTP (enable it with: themis apply --hsts)",
 		Details:     "-",
 		Solution:    "-",
+		Kind:        "suggestion",
+		Source:      "themis",
+	}
+}
+
+// nginxHSTSSkippedFinding reports the sites that cannot get
+// Strict-Transport-Security, and what blocks each. Pure — no I/O.
+func nginxHSTSSkippedFinding(skipped []string) *audit.Finding {
+	if len(skipped) == 0 {
+		return nil
+	}
+	parts := make([]string, 0, len(skipped))
+	for _, s := range skipped {
+		parts = append(parts, printable(s, 3*maxSiteEntry))
+	}
+	list := joinCapped(parts, maxListedSkips)
+	return &audit.Finding{
+		TestID:      nginxHSTSSkippedTestID,
+		Description: "nginx cannot send Strict-Transport-Security yet for: " + list,
+		Details:     list,
+		Solution:    "redirect plain HTTP on every listed address to HTTPS (an IPv6 site needs its own 'listen [::]:80;') and fix any certificate problem",
 		Kind:        "suggestion",
 		Source:      "themis",
 	}

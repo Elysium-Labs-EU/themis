@@ -581,7 +581,7 @@ func TestIntegrationNginxHSTS(t *testing.T) {
 		";\n\tssl_certificate_key " + key + ";\n" +
 		"\tlocation /static { add_header Cache-Control no-store; return 200 ok; }\n" +
 		"\tlocation /app { proxy_pass http://127.0.0.1:8483; }\n}\n" +
-		"server {\n\tlisten 80;\n\tserver_name themis-hs.test " + long + ";\n\treturn 301 https://$host$request_uri;\n}\n" +
+		"server {\n\tlisten 80;\n\tlisten [::]:80;\n\tserver_name themis-hs.test " + long + ";\n\treturn 301 https://$host$request_uri;\n}\n" +
 		"server {\n\tlisten 127.0.0.1:8483;\n\tlocation / { add_header Strict-Transport-Security max-age=7; return 200 ok; }\n}\n"
 	if err := os.WriteFile(site, []byte(conf), 0o600); err != nil {
 		t.Fatal(err)

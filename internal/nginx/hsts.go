@@ -2,8 +2,10 @@ package nginx
 
 import (
 	"maps"
+	"net"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -21,10 +23,13 @@ const hstsSource = `"$https:$host:$upstream_http_strict_transport_security"`
 // HSTSReport says what must change for every HTTPS site that redirects plain
 // HTTP to send Strict-Transport-Security.
 type HSTSReport struct {
-	blocks []headerBlock
-	names  []string  // names the map does not list yet, sorted
-	hsts   Directive // the map themis added earlier, zero if none
-	http   Directive
+	// Skipped names each HTTPS site that cannot get the header yet, with the
+	// reason. A site that already sends one is not listed.
+	Skipped []string
+	blocks  []headerBlock
+	names   []string  // names the map does not list yet, sorted
+	hsts    Directive // the map themis added earlier, zero if none
+	http    Directive
 }
 
 // Compliant reports whether nothing needs to change.
@@ -60,12 +65,28 @@ func AssessHSTS(config []Directive, check CertCheck) HSTSReport {
 	http, servers := httpServers(config)
 	tlsSockets := socketsWithTLS(servers)
 	eligible := map[string]bool{}
-	for name, problem := range httpsNames(&http, servers, tlsSockets, check) {
-		if problem == "" && everyCertificateGood(&http, servers, tlsSockets, name, check) && redirectInPlace(servers, tlsSockets, name) {
+	report := HSTSReport{http: http}
+	secure := httpsNames(&http, servers, tlsSockets, check)
+	listed := listedNames(&report, &http)
+	for _, name := range slices.Sorted(maps.Keys(secure)) {
+		var reasons []string
+		switch {
+		case secure[name] != "":
+			reasons = []string{"certificate: " + secure[name]}
+		default:
+			if bad := badCertificate(&http, servers, tlsSockets, name, check); bad != nil {
+				reasons = []string{"no good certificate in the TLS server block at " + at(bad)}
+				break
+			}
+			reasons = redirectBlockers(servers, tlsSockets, name)
+		}
+		switch {
+		case len(reasons) == 0:
 			eligible[name] = true
+		case !sendsHSTS(&http, servers, tlsSockets, listed, name):
+			report.Skipped = append(report.Skipped, name+": "+strings.Join(reasons, ", "))
 		}
 	}
-	report := HSTSReport{http: http}
 	if len(eligible) == 0 {
 		return report
 	}
@@ -93,15 +114,6 @@ func AssessHSTS(config []Directive, check CertCheck) HSTSReport {
 		return report // every site already has a value of the operator's own
 	}
 
-	listed := map[string]bool{}
-	for _, d := range http.Block {
-		if d.Name == "map" && len(d.Args) == 2 && d.Args[1] == hstsHeader.variable {
-			report.hsts = d
-			for _, entry := range d.Block {
-				listed[entry.Name] = true
-			}
-		}
-	}
 	for _, name := range slices.Sorted(maps.Keys(eligible)) {
 		if !listed[hstsKey(name)] {
 			report.names = append(report.names, name)
@@ -125,11 +137,11 @@ func usesHSTSVariable(config []Directive, blocks []headerBlock) bool {
 // and a long host name does not fit the default map_hash_bucket_size.
 func hstsKey(name string) string { return "~^on:" + regexp.QuoteMeta(name) + ":$" }
 
-// everyCertificateGood reports whether every server block that can answer a
-// TLS request for name, on any port or address, has a good certificate for it.
-// The policy covers them all. On each socket a block naming name exactly wins
+// badCertificate returns a server block that can answer a TLS request for name,
+// on any port or address, without a good certificate for it, or nil. The
+// policy covers them all. On each socket a block naming name exactly wins
 // over one matching it by wildcard. Regex names are not matched.
-func everyCertificateGood(http *Directive, servers []Directive, tlsSockets map[listenAddr]bool, name string, check CertCheck) bool {
+func badCertificate(http *Directive, servers []Directive, tlsSockets map[listenAddr]bool, name string, check CertCheck) *Directive {
 	named := map[listenAddr]bool{}
 	for i := range servers {
 		if slices.Contains(serverNames(servers[i].Block), name) {
@@ -144,10 +156,28 @@ func everyCertificateGood(http *Directive, servers []Directive, tlsSockets map[l
 		answers := len(sockets) > 0 && (slices.Contains(serverNames(block), name) ||
 			(matchesWildcard(block, name) && slices.ContainsFunc(sockets, func(at listenAddr) bool { return !named[at] })))
 		if answers && (rejectsHandshake(block) || certProblem(certFiles(http, block), name, check) != "") {
-			return false
+			return &servers[i]
 		}
 	}
-	return true
+	return nil
+}
+
+// at names the place of d as file:line.
+func at(d *Directive) string { return d.File + ":" + strconv.Itoa(d.Line) }
+
+// listenFor returns the statement that makes server listen on socket: its
+// listen directive, or the block itself when it has none.
+func listenFor(server *Directive, socket listenAddr) *Directive {
+	for i := range server.Block {
+		d := &server.Block[i]
+		if d.Name != "listen" || len(d.Args) == 0 {
+			continue
+		}
+		if l := parseListen(d.Args[0]); l.host == socket.host && l.port == socket.port {
+			return d
+		}
+	}
+	return server
 }
 
 // tlsListens returns the sockets of the block that other hosts reach over TLS.
@@ -182,32 +212,79 @@ func matchesWildcard(block []Directive, name string) bool {
 	})
 }
 
-// redirectInPlace reports whether plain HTTP requests for name are sent to
-// HTTPS on every socket that other hosts can reach, port 80 being one of them.
-// A browser holding the policy upgrades requests to any port. On each socket
-// the blocks naming name must redirect, or, when none does, every block there.
-func redirectInPlace(servers []Directive, tlsSockets map[listenAddr]bool, name string) bool {
+// listedNames returns the keys of the map themis added earlier, and records
+// that map in report.
+func listedNames(report *HSTSReport, http *Directive) map[string]bool {
+	listed := map[string]bool{}
+	for _, d := range http.Block {
+		if d.Name == "map" && len(d.Args) == 2 && d.Args[1] == hstsHeader.variable {
+			report.hsts = d
+			for _, entry := range d.Block {
+				listed[entry.Name] = true
+			}
+		}
+	}
+	return listed
+}
+
+// sendsHSTS reports whether an HTTPS block naming name already sends the
+// header somewhere: a value of the operator's own, or ours with name in the
+// map.
+func sendsHSTS(http *Directive, servers []Directive, tlsSockets map[listenAddr]bool, listed map[string]bool, name string) bool {
+	ours := listed[hstsKey(name)]
+	sends := func(d *Directive) bool {
+		return d.Name == "add_header" && len(d.Args) > 0 && strings.EqualFold(d.Args[0], hstsHeader.name) &&
+			(ours || !slices.Contains(d.Args, hstsHeader.variable))
+	}
+	root := AddHeaders(http.Block, nil)
+	return slices.ContainsFunc(servers, func(s Directive) bool {
+		if !answersHTTPS(s.Block, tlsSockets) || !slices.Contains(serverNames(s.Block), name) {
+			return false
+		}
+		found := false
+		visit := func(d *Directive) { found = found || sends(d) }
+		walk(s.Block, visit)
+		if AddHeaders(s.Block, nil) == nil {
+			walk(root, visit)
+		}
+		return found
+	})
+}
+
+// redirectBlockers says why plain HTTP requests for name are not all sent to
+// HTTPS. They must be on every socket that other hosts can reach, port 80
+// being one of them: a browser holding the policy upgrades requests to any
+// port. On each socket the blocks naming name must redirect, or, when none
+// does, every block there. It returns nothing when the redirect is in place.
+func redirectBlockers(servers []Directive, tlsSockets map[listenAddr]bool, name string) []string {
 	sockets := map[listenAddr][]Directive{}
+	onHTTPPort := false
 	for i := range servers {
 		for _, l := range listens(servers[i].Block) {
 			at := listenAddr{host: l.host, port: l.port}
 			if !isLoopback(l.host) && !tlsSockets[at] {
 				sockets[at] = append(sockets[at], servers[i])
+				onHTTPPort = onHTTPPort || at.port == httpPort
 			}
 		}
 	}
-	onHTTPPort := false
-	for at, blocks := range sockets {
-		onHTTPPort = onHTTPPort || at.port == httpPort
+	if !onHTTPPort {
+		return []string{"nothing redirects it from port " + httpPort}
+	}
+	var reasons []string
+	for socket, blocks := range sockets {
 		named := slices.DeleteFunc(slices.Clone(blocks), func(s Directive) bool { return !slices.Contains(serverNames(s.Block), name) })
 		if len(named) > 0 {
 			blocks = named
 		}
-		if slices.ContainsFunc(blocks, func(s Directive) bool { return !redirectsAll(s.Block, name) }) {
-			return false
+		for i := range blocks {
+			if !redirectsAll(blocks[i].Block, name) {
+				reasons = append(reasons, "plain HTTP on "+net.JoinHostPort(socket.host, socket.port)+" is not redirected (listen at "+at(listenFor(&blocks[i], socket))+")")
+			}
 		}
 	}
-	return onHTTPPort
+	slices.Sort(reasons)
+	return slices.Compact(reasons)
 }
 
 // redirectsAll reports whether the block sends every request for name to

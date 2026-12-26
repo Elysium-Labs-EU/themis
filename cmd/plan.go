@@ -18,8 +18,10 @@ type PlannedFix struct {
 	// the same "skipped, no mutation" outcome apply will actually produce
 	// for an unsatisfied fix apply would warn on instead of applying.
 	WarnMessage string
-	Satisfied   bool
-	Warned      bool
+	// Skipped is what the fix leaves alone, each with the reason.
+	Skipped   []string
+	Satisfied bool
+	Warned    bool
 }
 
 // resolveFixes checks every registered Fix and returns the result in a
@@ -41,6 +43,9 @@ func resolveFixes() ([]PlannedFix, error) {
 			return nil, fmt.Errorf("checking %s: %w", id, err)
 		}
 		p := PlannedFix{TestID: id, Description: f.Description, Satisfied: satisfied}
+		if f.Skipped != nil {
+			p.Skipped = f.Skipped()
+		}
 		if !satisfied && f.Warn != nil {
 			msg, detected, warnErr := f.Warn()
 			if warnErr != nil {
@@ -69,7 +74,10 @@ func resolveCheckFixes() ([]checkreport.Fix, error) {
 			TestID:      p.TestID,
 			LynisID:     fix.Registry[p.TestID].LynisTestID(),
 			Description: p.Description,
-			Satisfied:   p.Satisfied,
+			// A fix that skips something is not done, whatever Check says.
+			Satisfied: p.Satisfied && len(p.Skipped) == 0,
+			Skipped:   p.Skipped,
+			ApplyFlag: fix.Registry[p.TestID].OptIn,
 		})
 	}
 	return fixes, nil
@@ -83,24 +91,41 @@ var planCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		toApply, warned := 0, 0
+		toApply, warned, satisfied, optIn, waiting := 0, 0, 0, 0, 0
 		for _, p := range planned {
+			printSkipped(cmd.OutOrStdout(), p.TestID, p.Skipped)
+			flag := fix.Registry[p.TestID].OptIn
 			switch {
+			case p.Satisfied && len(p.Skipped) > 0:
+				waiting++
 			case p.Satisfied:
+				satisfied++
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  %s %s — %s\n", ui.FixLabel("[ok]", ui.StatusSatisfied), p.TestID, p.Description)
 			case p.Warned:
 				warned++
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  %s %s — %s\n", ui.FixLabel("[warn]", ui.StatusWarned), p.TestID, p.WarnMessage)
 			default:
-				toApply++
-				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  %s %s — %s\n", ui.FixLabel("[+apply]", ui.StatusPending), p.TestID, p.Description)
+				label := "[+apply]"
+				if flag != "" {
+					label = "[opt-in]"
+					optIn++
+				} else {
+					toApply++
+				}
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  %s %s — %s\n", ui.FixLabel(label, ui.StatusPending), p.TestID, p.Description)
 				if notice := fix.Registry[p.TestID].Notice; notice != "" {
 					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "           %s\n", ui.TextMuted.Render(notice))
 				}
 			}
 		}
 		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "\n%d fix(es) would be applied, %d already satisfied, %d would be skipped with a warning.\n",
-			toApply, len(planned)-toApply-warned, warned)
+			toApply, satisfied, warned)
+		if waiting > 0 {
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%d fix(es) are waiting on the sites marked [skip].\n", waiting)
+		}
+		if optIn > 0 {
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "%d fix(es) are applied only when asked for.\n", optIn)
+		}
 		return nil
 	},
 }

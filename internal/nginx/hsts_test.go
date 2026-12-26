@@ -172,3 +172,40 @@ func TestAssessHSTSWildcardCertificate(t *testing.T) {
 		}
 	}
 }
+
+func TestAssessHSTSSkipped(t *testing.T) {
+	const ipv6Default = "server { listen 80 default_server; listen [::]:80 default_server; server_name _; }\n"
+	cases := map[string]struct {
+		servers string
+		want    []string // a part of each reason
+	}{
+		"eligible":        {hstsTLS + hstsRedirect, nil},
+		"IPv6 default":    {hstsTLS + hstsRedirect + ipv6Default, []string{"a.com: plain HTTP on [::]:80 is not redirected (listen at /etc/nginx/nginx.conf:4)"}},
+		"no redirect yet": {hstsTLS + "server { listen 80; server_name a.com; }\n", []string{"a.com: plain HTTP on 0.0.0.0:80"}},
+		"no port 80":      {hstsTLS, []string{"a.com: nothing redirects it from port 80"}},
+		"operator value in location": {
+			"server { listen 443 ssl; server_name a.com; ssl_certificate c.pem; location / { add_header Strict-Transport-Security max-age=5; } }\n", nil,
+		},
+		"operator value": {"add_header Strict-Transport-Security max-age=5;\n" + hstsTLS, nil},
+		"already listed": {
+			"map x $themis_hsts { \"~^on:a\\.com:$\" max-age=300; }\nadd_header Strict-Transport-Security $themis_hsts;\n" + hstsTLS,
+			nil,
+		},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			got := assessHSTS(t, c.servers, nil).Skipped
+			if len(got) != len(c.want) {
+				t.Fatalf("Skipped = %q, want %q", got, c.want)
+			}
+			for i, part := range c.want {
+				if !strings.Contains(got[i], part) {
+					t.Errorf("Skipped[%d] = %q, want %q", i, got[i], part)
+				}
+			}
+		})
+	}
+	if got := assessHSTS(t, hstsTLS+hstsRedirect, errors.New("expired")).Skipped; len(got) != 1 || !strings.Contains(got[0], "expired") {
+		t.Errorf("Skipped = %q, want the certificate problem", got)
+	}
+}
