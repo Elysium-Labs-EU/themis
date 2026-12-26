@@ -552,3 +552,100 @@ func TestIntegrationNginxHeaders(t *testing.T) {
 		}
 	}
 }
+
+// TestIntegrationNginxHSTS drives the fix against a real nginx and reads the
+// header of real responses: over HTTPS only, and not twice when a proxied
+// application sends its own.
+func TestIntegrationNginxHSTS(t *testing.T) {
+	requireApt(t)
+	requireSystemd(t)
+	requireMutationOptIn(t)
+
+	mustRun(t, "apt-get", "install", "-y", "nginx", "openssl", "curl", "ca-certificates")
+	mustRun(t, "systemctl", "start", "nginx")
+
+	const (
+		cert    = "/etc/nginx/themis-hs.crt"
+		key     = "/etc/nginx/themis-hs.key"
+		site    = "/etc/nginx/sites-available/themis-hs"
+		link    = "/etc/nginx/sites-enabled/themis-hs"
+		trusted = "/usr/local/share/ca-certificates/themis-hs.crt"
+	)
+	mustRun(t, "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+		"-subj", "/CN=themis-hs.test", "-addext", "subjectAltName=DNS:themis-hs.test", "-keyout", key, "-out", cert)
+	mustRun(t, "cp", cert, trusted)
+	mustRun(t, "update-ca-certificates")
+	t.Cleanup(func() {
+		_ = os.Remove(trusted)
+		_ = exec.Command("update-ca-certificates", "--fresh").Run()
+	})
+	conf := "server {\n\tlisten 443 ssl;\n\tserver_name themis-hs.test;\n\tssl_certificate " + cert +
+		";\n\tssl_certificate_key " + key + ";\n" +
+		"\tlocation /static { add_header Cache-Control no-store; return 200 ok; }\n" +
+		"\tlocation /app { proxy_pass http://127.0.0.1:8483; }\n}\n" +
+		"server {\n\tlisten 80;\n\tserver_name themis-hs.test;\n\treturn 301 https://$host$request_uri;\n}\n" +
+		"server {\n\tlisten 127.0.0.1:8483;\n\tlocation / { add_header Strict-Transport-Security max-age=7; return 200 ok; }\n}\n"
+	if err := os.WriteFile(site, []byte(conf), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(link)
+	if err := os.Symlink(site, link); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		for _, p := range []string{link, site, cert, key} {
+			_ = os.Remove(p)
+		}
+		_ = exec.Command("systemctl", "reload", "nginx").Run()
+	})
+	mustRun(t, "systemctl", "reload", "nginx")
+	before, err := os.ReadFile("/etc/nginx/nginx.conf")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	fx := nginxHSTSFix()
+	data, err := fx.Apply()
+	t.Cleanup(func() {
+		if data != nil {
+			_ = fx.Revert(data)
+		}
+	})
+	if err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	if again, againErr := fx.Apply(); againErr != nil || again != nil {
+		t.Errorf("second Apply = %q, %v; want no change", again, againErr)
+	}
+	// A reload is asynchronous: old workers keep answering for a moment.
+	time.Sleep(time.Second)
+
+	sts := func(url string) []string {
+		out := mustRun(t, "curl", "-s", "-D", "-", "-o", "/dev/null",
+			"--resolve", "themis-hs.test:443:127.0.0.1", "--resolve", "themis-hs.test:80:127.0.0.1", url)
+		var values []string
+		for line := range strings.SplitSeq(out, "\n") {
+			name, value, ok := strings.Cut(line, ":")
+			if ok && strings.EqualFold(name, "Strict-Transport-Security") {
+				values = append(values, strings.TrimSpace(value))
+			}
+		}
+		return values
+	}
+	for url, want := range map[string][]string{
+		"https://themis-hs.test/static": {"max-age=300"},
+		"https://themis-hs.test/app":    {"max-age=7"},
+		"http://themis-hs.test/":        nil,
+	} {
+		if got := sts(url); !slices.Equal(got, want) {
+			t.Errorf("%s Strict-Transport-Security = %q, want %q", url, got, want)
+		}
+	}
+
+	if err := fx.Revert(data); err != nil {
+		t.Fatalf("Revert: %v", err)
+	}
+	data = nil
+	assertContent(t, site, conf)
+	assertContent(t, "/etc/nginx/nginx.conf", string(before))
+}

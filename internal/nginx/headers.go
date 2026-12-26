@@ -63,7 +63,7 @@ func AssessHeaders(config []Directive) HeadersReport {
 		}
 	}
 
-	c := headerCollector{seen: map[position]int{}}
+	c := headerCollector{headers: securityHeaders[:], seen: map[position]int{}}
 	root := AddHeaders(report.http.Block, nil)
 	rootUsed := false
 	for j := range report.http.Block {
@@ -83,8 +83,9 @@ func AssessHeaders(config []Directive) HeadersReport {
 }
 
 type headerCollector struct {
-	seen   map[position]int // index in blocks
-	blocks []headerBlock
+	seen    map[position]int // index in blocks
+	headers []securityHeader // the headers each block needs
+	blocks  []headerBlock
 }
 
 // visit checks a server, location or if block and those nested in it.
@@ -108,7 +109,7 @@ func (c *headerCollector) visit(d *Directive, enclosing []Directive) {
 // effect in it.
 func (c *headerCollector) require(d *Directive, effective, enclosing []Directive) {
 	lines := map[string]string{}
-	for _, h := range securityHeaders {
+	for _, h := range c.headers {
 		if headerNamed(effective, h.name) != nil {
 			continue
 		}
@@ -126,7 +127,7 @@ func (c *headerCollector) require(d *Directive, effective, enclosing []Directive
 	}
 	// One block reached twice through include: where the two places disagree
 	// on a value, the default is the one that suits both.
-	for _, h := range securityHeaders {
+	for _, h := range c.headers {
 		if line, found := lines[h.name]; found && c.blocks[i].lines[h.name] != line {
 			c.blocks[i].lines[h.name] = headerLines(h, nil)
 		}
@@ -185,7 +186,12 @@ func missingMaps(http []Directive, blocks []headerBlock) []securityHeader {
 // added at the top of each block of that file, and the changes made. Pure —
 // no I/O.
 func (r HeadersReport) Rewrite(file, content string) (string, []Change, error) { //nolint:gocritic // value receiver, see Compliant
-	added := r.additions(file)
+	return insertAll(file, content, r.additions(file))
+}
+
+// insertAll inserts the lines of added, keyed by the offset just past a "{",
+// into content, the text of file.
+func insertAll(file, content string, added map[int][]string) (string, []Change, error) {
 	edits := make([]edit, 0, len(added))
 	next := nextMark(content)
 	for _, body := range slices.Sorted(maps.Keys(added)) {
@@ -209,18 +215,24 @@ func (r HeadersReport) additions(file string) map[int][]string { //nolint:gocrit
 			added[r.http.Body] = append(added[r.http.Body], "map "+h.upstream+" "+h.variable+" { '' "+h.value+"; }")
 		}
 	}
-	for i := range r.blocks {
-		b := &r.blocks[i]
+	addBlockLines(added, r.blocks, securityHeaders[:], file)
+	return added
+}
+
+// addBlockLines adds to added the statements of the blocks written in file,
+// in the order of headers.
+func addBlockLines(added map[int][]string, blocks []headerBlock, headers []securityHeader, file string) {
+	for i := range blocks {
+		b := &blocks[i]
 		if b.block.File != file {
 			continue
 		}
-		for _, h := range securityHeaders {
+		for _, h := range headers {
 			if line, ok := b.lines[h.name]; ok {
 				added[b.block.Body] = append(added[b.block.Body], line)
 			}
 		}
 	}
-	return added
 }
 
 // insertion adds lines just past the "{" before offset body, marked with n so

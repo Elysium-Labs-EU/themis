@@ -152,10 +152,7 @@ func httpsNames(http *Directive, servers []Directive, tlsSockets map[listenAddr]
 	names := map[string]string{}
 	for i := range servers {
 		block := servers[i].Block
-		serves := slices.ContainsFunc(listens(block), func(l listenAddr) bool {
-			return l.port == httpsPort && !isLoopback(l.host) && tlsSockets[listenAddr{host: l.host, port: l.port}]
-		})
-		if !serves || refuses(block) || redirectsTo(block, "http") || rejectsHandshake(block) {
+		if !answersHTTPS(block, tlsSockets) || refuses(block) || redirectsTo(block, "http") || rejectsHandshake(block) {
 			continue
 		}
 		files := certFiles(http, block)
@@ -263,6 +260,14 @@ func parseListen(addr string) listenAddr {
 func isLoopback(host string) bool {
 	ip := net.ParseIP(host)
 	return host == "localhost" || (ip != nil && ip.IsLoopback())
+}
+
+// answersHTTPS reports whether the block serves HTTPS on a port 443 that
+// other hosts can reach.
+func answersHTTPS(block []Directive, tlsSockets map[listenAddr]bool) bool {
+	return slices.ContainsFunc(listens(block), func(l listenAddr) bool {
+		return l.port == httpsPort && !isLoopback(l.host) && tlsSockets[listenAddr{host: l.host, port: l.port}]
+	})
 }
 
 // answersHTTP reports whether the block serves plain HTTP on a port 80 that

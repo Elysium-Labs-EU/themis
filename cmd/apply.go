@@ -105,6 +105,10 @@ func applyPlannedFix(cmd *cobra.Command, statePath string, p PlannedFix, snap *s
 		f.SetTrust(cidr)
 	}
 
+	if f.Notice != "" {
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  %s %s — %s\n", ui.FixLabel("[note]", ui.StatusWarned), ui.TextBold.Render(p.TestID), f.Notice)
+	}
+
 	return applyAndSave(cmd, statePath, f.Apply, p, snap)
 }
 

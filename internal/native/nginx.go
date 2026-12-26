@@ -41,7 +41,8 @@ func nginxFindings(ctx context.Context, runner commandRunner, fetch httpFetcher)
 	var findings []audit.Finding
 	for _, f := range []*audit.Finding{
 		nginxServersFinding(servers), nginxCSPFinding(servers), nginxTLSFinding(config),
-		nginxHeadersFinding(config), nginxRedirectFinding(redirect), nginxCertFinding(redirect.Skipped),
+		nginxHeadersFinding(config), nginxHSTSFinding(nginx.AssessHSTS(config, fix.CertificateCheck()).Compliant()),
+		nginxRedirectFinding(redirect), nginxCertFinding(redirect.Skipped),
 	} {
 		if f != nil {
 			findings = append(findings, *f)
@@ -99,6 +100,22 @@ func nginxHeadersFinding(config []nginx.Directive) *audit.Finding {
 	return &audit.Finding{
 		TestID:      fix.NginxHeadersTestID,
 		Description: "nginx does not add all of X-Content-Type-Options, X-Frame-Options and Referrer-Policy (the application may set them itself)",
+		Details:     "-",
+		Solution:    "-",
+		Kind:        "suggestion",
+		Source:      "themis",
+	}
+}
+
+// nginxHSTSFinding reports THEMIS-NGINX-HSTS when an HTTPS site whose HTTP
+// requests are redirected sends no Strict-Transport-Security. Pure — no I/O.
+func nginxHSTSFinding(compliant bool) *audit.Finding {
+	if compliant {
+		return nil
+	}
+	return &audit.Finding{
+		TestID:      fix.NginxHSTSTestID,
+		Description: "nginx does not send Strict-Transport-Security for every HTTPS site that redirects HTTP",
 		Details:     "-",
 		Solution:    "-",
 		Kind:        "suggestion",

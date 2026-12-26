@@ -94,6 +94,9 @@ var planCmd = &cobra.Command{
 			default:
 				toApply++
 				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  %s %s — %s\n", ui.FixLabel("[+apply]", ui.StatusPending), p.TestID, p.Description)
+				if notice := fix.Registry[p.TestID].Notice; notice != "" {
+					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "           %s\n", ui.TextMuted.Render(notice))
+				}
 			}
 		}
 		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "\n%d fix(es) would be applied, %d already satisfied, %d would be skipped with a warning.\n",
