@@ -11,8 +11,8 @@ Status: Accepted
 
 ## Decision
 
-- Send the header only for a name that is served over HTTPS on port 443. Every server block that names it and terminates TLS, on any port or address, must have a good certificate.
-- Plain HTTP must be redirected on every socket that other hosts can reach, port 80 being one of them. On each socket the blocks naming the site must redirect, or every block there when none names it. A redirect of some paths only does not count, but ACME challenges may stay on HTTP.
+- Send the header only for a name that is served over HTTPS on port 443. Every TLS server block that can answer for it, by exact or wildcard name, on any port or address, must have a good certificate.
+- Plain HTTP must be redirected on every socket that other hosts can reach, port 80 being one of them. On each socket the blocks naming the site must redirect, or every block there when none names it. A redirect of some paths only, or one behind a `return` that answers first, does not count, but ACME challenges may stay on HTTP.
 - Use `max-age=300`, without `includeSubDomains` or `preload`.
 - Never copy an operator's `Strict-Transport-Security` value into a block that dropped it. This narrows the copy rule of the record on adding nginx response headers, for this header only. Its other clauses stand.
 - Choose the sites with a `map` on scheme, host and the application's header, so that header placement follows the rules for other nginx response headers.
@@ -32,6 +32,6 @@ Status: Accepted
 - A redirect written in a form the fix does not recognize leaves that site without HSTS.
 - An unrelated plain listener on another port or address, such as a default site on IPv6, keeps every site it could answer for without HSTS. Nothing says why.
 - Sites are checked only when they are added. A site that later loses its redirect or certificate keeps the header, and no finding reports it.
-- A TLS socket where no block names the site is not checked for a certificate.
+- A TLS socket where no block names the site is not checked for a certificate, and regex server names are not matched.
 - A location that dropped an operator's own value keeps sending none.
 - Raising `max-age`, or adding subdomains or preload, needs a new decision.

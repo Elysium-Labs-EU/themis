@@ -106,7 +106,7 @@ func TestNginxHSTSSecondApply(t *testing.T) {
 	checkSatisfied(t, &fx, false)
 	second := mustApply(t, fx, nil)
 	checkSatisfied(t, &fx, true)
-	if main := readFile(t, f.main); strings.Count(main, "map ") != 1 || !strings.Contains(main, `"on:b.com:"`) {
+	if main := readFile(t, f.main); strings.Count(main, "map ") != 1 || !strings.Contains(main, `"~^on:b\.com:$"`) {
 		t.Errorf("main = %q; want one map listing b.com", main)
 	}
 	merged, err := fx.Merge(first, second)

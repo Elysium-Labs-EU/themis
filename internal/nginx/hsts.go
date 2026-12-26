@@ -121,24 +121,65 @@ func usesHSTSVariable(config []Directive, blocks []headerBlock) bool {
 }
 
 // hstsKey is the map key of an HTTPS request for name that the application did
-// not answer with the header.
-func hstsKey(name string) string { return "on:" + name + ":" }
+// not answer with the header. It is a regex because nginx hashes literal keys,
+// and a long host name does not fit the default map_hash_bucket_size.
+func hstsKey(name string) string { return "~^on:" + regexp.QuoteMeta(name) + ":$" }
 
-// everyCertificateGood reports whether every server block that names name and
-// terminates TLS, on any port or address, has a good certificate for it. The
-// policy covers them all.
+// everyCertificateGood reports whether every server block that can answer a
+// TLS request for name, on any port or address, has a good certificate for it.
+// The policy covers them all. On each socket a block naming name exactly wins
+// over one matching it by wildcard. Regex names are not matched.
 func everyCertificateGood(http *Directive, servers []Directive, tlsSockets map[listenAddr]bool, name string, check CertCheck) bool {
+	named := map[listenAddr]bool{}
+	for i := range servers {
+		if slices.Contains(serverNames(servers[i].Block), name) {
+			for _, at := range tlsListens(servers[i].Block, tlsSockets) {
+				named[at] = true
+			}
+		}
+	}
 	for i := range servers {
 		block := servers[i].Block
-		terminates := slices.ContainsFunc(listens(block), func(l listenAddr) bool {
-			return !isLoopback(l.host) && tlsSockets[listenAddr{host: l.host, port: l.port}]
-		})
-		if terminates && slices.Contains(serverNames(block), name) &&
-			(rejectsHandshake(block) || certProblem(certFiles(http, block), name, check) != "") {
+		sockets := tlsListens(block, tlsSockets)
+		answers := len(sockets) > 0 && (slices.Contains(serverNames(block), name) ||
+			(matchesWildcard(block, name) && slices.ContainsFunc(sockets, func(at listenAddr) bool { return !named[at] })))
+		if answers && (rejectsHandshake(block) || certProblem(certFiles(http, block), name, check) != "") {
 			return false
 		}
 	}
 	return true
+}
+
+// tlsListens returns the sockets of the block that other hosts reach over TLS.
+func tlsListens(block []Directive, tlsSockets map[listenAddr]bool) []listenAddr {
+	var sockets []listenAddr
+	for _, l := range listens(block) {
+		at := listenAddr{host: l.host, port: l.port}
+		if !isLoopback(l.host) && tlsSockets[at] {
+			sockets = append(sockets, at)
+		}
+	}
+	return sockets
+}
+
+// matchesWildcard reports whether a server_name of the form ".a.com",
+// "*.a.com" or "a.*" covers name.
+func matchesWildcard(block []Directive, name string) bool {
+	return slices.ContainsFunc(block, func(d Directive) bool {
+		return d.Name == "server_name" && slices.ContainsFunc(d.Args, func(pattern string) bool {
+			pattern = strings.ToLower(pattern)
+			switch {
+			case strings.HasPrefix(pattern, "."):
+				return name == pattern[1:] || strings.HasSuffix(name, pattern)
+			case strings.HasPrefix(pattern, "*."):
+				return strings.HasSuffix(name, pattern[1:])
+			case strings.HasSuffix(pattern, ".*"):
+				return strings.HasPrefix(name, pattern[:len(pattern)-1])
+			default:
+				return false
+			}
+		})
+	})
 }
 
 // redirectInPlace reports whether plain HTTP requests for name are sent to
@@ -174,13 +215,13 @@ func redirectInPlace(servers []Directive, tlsSockets map[listenAddr]bool, name s
 // or by "location /" when every other location redirects too. ACME challenges
 // may stay on HTTP.
 func redirectsAll(block []Directive, name string) bool {
-	if slices.ContainsFunc(block, func(d Directive) bool {
-		if d.Name == "if" {
-			return coversName(d.Args, name) && slices.ContainsFunc(d.Block, isHTTPSRedirect)
+	for _, d := range block {
+		switch {
+		case d.Name == "if" && coversName(d.Args, name) && slices.ContainsFunc(d.Block, isHTTPSRedirect), isHTTPSRedirect(d):
+			return true
+		case servesContent(d), d.Name == "if" && slices.ContainsFunc(d.Block, servesContent):
+			return false // it answers some request before any redirect does
 		}
-		return isHTTPSRedirect(d)
-	}) {
-		return true
 	}
 	root := false
 	for _, d := range block {
@@ -205,6 +246,16 @@ func isHTTPSRedirect(d Directive) bool { //nolint:gocritic // signature of slice
 	default:
 		return false
 	}
+}
+
+// servesContent reports whether d is a return that answers with something
+// other than a redirect to HTTPS or an error.
+func servesContent(d Directive) bool { //nolint:gocritic // signature of slices.ContainsFunc
+	if d.Name != "return" || len(d.Args) == 0 || isHTTPSRedirect(d) {
+		return false
+	}
+	code := d.Args[0]
+	return len(code) != 3 || (code[0] != '4' && code[0] != '5')
 }
 
 // coversName reports whether the condition of an "if" holds for plain HTTP

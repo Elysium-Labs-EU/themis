@@ -54,7 +54,7 @@ func TestHSTSPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(got, `"on:a.com:" "max-age=300";`) || strings.Contains(got, "includeSubDomains") || strings.Contains(got, "preload") {
+	if !strings.Contains(got, `"~^on:a\.com:$" "max-age=300";`) || strings.Contains(got, "includeSubDomains") || strings.Contains(got, "preload") {
 		t.Errorf("got %q", got)
 	}
 }
@@ -126,6 +126,49 @@ func TestAssessHSTSRedirectForms(t *testing.T) {
 		servers := hstsTLS + "server { listen 80; server_name a.com; " + statement + " }\n"
 		if got := !assessHSTS(t, servers, nil).Compliant(); got != want {
 			t.Errorf("%s: planned = %v, want %v", statement, got, want)
+		}
+	}
+}
+
+func TestAssessHSTSAnswerBeforeRedirect(t *testing.T) {
+	const redirect = "return 301 https://$host$request_uri;"
+	for statements, want := range map[string]bool{
+		"return 200 ok; location / { " + redirect + " }":           false,
+		"if ($uri = /health) { return 200; } " + redirect:          false,
+		"if ($request_method = TRACE) { return 405; } " + redirect: true,
+		redirect + " if ($uri = /health) { return 200; }":          true,
+	} {
+		servers := hstsTLS + "server { listen 80; server_name a.com; " + statements + " }\n"
+		if got := !assessHSTS(t, servers, nil).Compliant(); got != want {
+			t.Errorf("%s: planned = %v, want %v", statements, got, want)
+		}
+	}
+}
+
+func TestAssessHSTSWildcardCertificate(t *testing.T) {
+	for _, c := range []struct {
+		listen, name string
+		want         bool // compliant
+	}{
+		{"8443 ssl", ".a.com", true},
+		{"8443 ssl", "*.com", true},
+		{"8443 ssl", "a.*", true},
+		{"443 ssl", ".a.com", false}, // the exact name wins on this socket
+		{"8443 ssl", "*.org", false},
+	} {
+		servers := hstsTLS + hstsRedirect + "server { listen " + c.listen + "; server_name " + c.name + "; ssl_certificate bad.pem; }\n"
+		config, err := Parse("# configuration file /etc/nginx/nginx.conf:\nhttp {\n" + servers + "}\n")
+		if err != nil {
+			t.Fatal(err)
+		}
+		report := AssessHSTS(config, func(files []string, _ string) error {
+			if files[0] == "/etc/nginx/bad.pem" {
+				return errors.New("expired")
+			}
+			return nil
+		})
+		if report.Compliant() != c.want {
+			t.Errorf("%s %s: Compliant = %v, want %v", c.listen, c.name, report.Compliant(), c.want)
 		}
 	}
 }

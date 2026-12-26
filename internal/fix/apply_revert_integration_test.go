@@ -572,14 +572,16 @@ func TestIntegrationNginxHSTS(t *testing.T) {
 		key  = "/etc/nginx/themis-hs.key"
 		site = "/etc/nginx/sites-available/themis-hs"
 		link = "/etc/nginx/sites-enabled/themis-hs"
+		// Too long for a literal map key in the default map_hash_bucket_size.
+		long = "themis-hs-with-a-rather-long-host-name.test"
 	)
 	mustRun(t, "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
-		"-subj", "/CN=themis-hs.test", "-addext", "subjectAltName=DNS:themis-hs.test", "-keyout", key, "-out", cert)
-	conf := "server {\n\tlisten 443 ssl;\n\tserver_name themis-hs.test;\n\tssl_certificate " + cert +
+		"-subj", "/CN=themis-hs.test", "-addext", "subjectAltName=DNS:themis-hs.test,DNS:"+long, "-keyout", key, "-out", cert)
+	conf := "server {\n\tlisten 443 ssl;\n\tserver_name themis-hs.test " + long + ";\n\tssl_certificate " + cert +
 		";\n\tssl_certificate_key " + key + ";\n" +
 		"\tlocation /static { add_header Cache-Control no-store; return 200 ok; }\n" +
 		"\tlocation /app { proxy_pass http://127.0.0.1:8483; }\n}\n" +
-		"server {\n\tlisten 80;\n\tserver_name themis-hs.test;\n\treturn 301 https://$host$request_uri;\n}\n" +
+		"server {\n\tlisten 80;\n\tserver_name themis-hs.test " + long + ";\n\treturn 301 https://$host$request_uri;\n}\n" +
 		"server {\n\tlisten 127.0.0.1:8483;\n\tlocation / { add_header Strict-Transport-Security max-age=7; return 200 ok; }\n}\n"
 	if err := os.WriteFile(site, []byte(conf), 0o600); err != nil {
 		t.Fatal(err)
@@ -633,7 +635,7 @@ func TestIntegrationNginxHSTS(t *testing.T) {
 
 	sts := func(url string) []string {
 		out := mustRun(t, "curl", "-s", "-D", "-", "-o", "/dev/null", "--cacert", cert,
-			"--resolve", "themis-hs.test:443:127.0.0.1", "--resolve", "themis-hs.test:80:127.0.0.1", url)
+			"--resolve", "themis-hs.test:443:127.0.0.1", "--resolve", long+":443:127.0.0.1", "--resolve", "themis-hs.test:80:127.0.0.1", url)
 		var values []string
 		for line := range strings.SplitSeq(out, "\n") {
 			name, value, ok := strings.Cut(line, ":")
@@ -645,6 +647,7 @@ func TestIntegrationNginxHSTS(t *testing.T) {
 	}
 	for url, want := range map[string][]string{
 		"https://themis-hs.test/static": {"max-age=300"},
+		"https://" + long + "/static":   {"max-age=300"},
 		"https://themis-hs.test/app":    {"max-age=7"},
 		"http://themis-hs.test/":        nil,
 	} {
