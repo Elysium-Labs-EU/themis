@@ -119,3 +119,56 @@ func TestNginxHSTSSecondApply(t *testing.T) {
 	assertContent(t, f.site, hstsSite+added)
 	assertContent(t, f.main, fakeMain)
 }
+
+// Fixes that add at the same "{" must not depend on each other's newlines,
+// or rolling one back comments out the rest of a one-line block.
+func TestNginxSameBlockRollbackOneLine(t *testing.T) {
+	site := "server { listen 443 ssl; ssl_certificate c.pem; server_name a.com; add_header X-T 1;\n}\n" +
+		"server { listen 80; server_name a.com; return 301 https://$host$request_uri;\n}\n"
+	for _, revertFirstApplied := range []bool{true, false} {
+		for _, hstsFirst := range []bool{true, false} {
+			f := newRedirectFake(t, site)
+			fixes := []Fix{f.headersFix(), f.hstsFix()}
+			if hstsFirst {
+				fixes[0], fixes[1] = fixes[1], fixes[0]
+			}
+			data := [][]byte{mustApply(t, fixes[0], nil), mustApply(t, fixes[1], nil)}
+			i := 1
+			if revertFirstApplied {
+				i = 0
+			}
+			if err := fixes[i].Revert(data[i]); err != nil {
+				t.Fatal(err)
+			}
+			content := readFile(t, f.site)
+			for line := range strings.SplitSeq(content, "\n") {
+				_, comment, _ := strings.Cut(line, "#")
+				if strings.Contains(comment, "listen") {
+					t.Errorf("live config commented out: %q", content)
+				}
+			}
+			if err := fixes[1-i].Revert(data[1-i]); err != nil {
+				t.Fatal(err)
+			}
+			assertContent(t, f.site, site)
+		}
+	}
+}
+
+func TestNginxHSTSUnreadableConfig(t *testing.T) {
+	fx := nginxHSTSFixWith(func(string, ...string) (string, error) { return "emerg", errors.New("exit 1") }, nil, nil)
+	checkSatisfied(t, &fx, false)
+	if msg, detected, err := fx.Warn(); err != nil || !detected || !strings.Contains(msg, "emerg") {
+		t.Errorf("Warn = %q, %v, %v; want the nginx error", msg, detected, err)
+	}
+	if _, err := fx.Apply(); err == nil {
+		t.Error("Apply succeeded on an unreadable config")
+	}
+	readable := newRedirectFake(t, hstsSite).hstsFix()
+	if _, detected, err := readable.Warn(); err != nil || detected {
+		t.Errorf("Warn = %v, %v; want none", detected, err)
+	}
+	if !strings.Contains(readable.Notice, "cannot clear") {
+		t.Errorf("Notice = %q", readable.Notice)
+	}
+}

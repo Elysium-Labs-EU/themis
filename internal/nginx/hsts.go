@@ -61,7 +61,7 @@ func AssessHSTS(config []Directive, check CertCheck) HSTSReport {
 	tlsSockets := socketsWithTLS(servers)
 	eligible := map[string]bool{}
 	for name, problem := range httpsNames(&http, servers, tlsSockets, check) {
-		if problem == "" && redirectInPlace(servers, tlsSockets, name) {
+		if problem == "" && everyCertificateGood(&http, servers, tlsSockets, name, check) && redirectInPlace(servers, tlsSockets, name) {
 			eligible[name] = true
 		}
 	}
@@ -84,8 +84,12 @@ func AssessHSTS(config []Directive, check CertCheck) HSTSReport {
 	if rootUsed {
 		c.require(&report.http, root, nil)
 	}
-	report.blocks = c.blocks
-	if !usesHSTSVariable(config, c.blocks) {
+	// An operator's own policy may last far longer than ours, so it is not
+	// copied into a block that dropped it.
+	report.blocks = slices.DeleteFunc(c.blocks, func(b headerBlock) bool {
+		return !strings.Contains(b.lines[hstsHeader.name], hstsHeader.variable)
+	})
+	if !usesHSTSVariable(config, report.blocks) {
 		return report // every site already has a value of the operator's own
 	}
 
@@ -120,40 +124,76 @@ func usesHSTSVariable(config []Directive, blocks []headerBlock) bool {
 // not answer with the header.
 func hstsKey(name string) string { return "on:" + name + ":" }
 
-// redirectInPlace reports whether plain HTTP requests for name are sent to
-// HTTPS: by every port 80 block naming it, or, when none does, by every port
-// 80 block there is.
-func redirectInPlace(servers []Directive, tlsSockets map[listenAddr]bool, name string) bool {
-	var named, all []Directive
+// everyCertificateGood reports whether every server block that names name and
+// terminates TLS, on any port or address, has a good certificate for it. The
+// policy covers them all.
+func everyCertificateGood(http *Directive, servers []Directive, tlsSockets map[listenAddr]bool, name string, check CertCheck) bool {
 	for i := range servers {
-		if !answersHTTP(servers[i].Block, tlsSockets) {
-			continue
-		}
-		all = append(all, servers[i])
-		if slices.Contains(serverNames(servers[i].Block), name) {
-			named = append(named, servers[i])
+		block := servers[i].Block
+		terminates := slices.ContainsFunc(listens(block), func(l listenAddr) bool {
+			return !isLoopback(l.host) && tlsSockets[listenAddr{host: l.host, port: l.port}]
+		})
+		if terminates && slices.Contains(serverNames(block), name) &&
+			(rejectsHandshake(block) || certProblem(certFiles(http, block), name, check) != "") {
+			return false
 		}
 	}
-	if len(named) == 0 {
-		named = all
+	return true
+}
+
+// redirectInPlace reports whether plain HTTP requests for name are sent to
+// HTTPS on every socket that other hosts can reach, port 80 being one of them.
+// A browser holding the policy upgrades requests to any port. On each socket
+// the blocks naming name must redirect, or, when none does, every block there.
+func redirectInPlace(servers []Directive, tlsSockets map[listenAddr]bool, name string) bool {
+	sockets := map[listenAddr][]Directive{}
+	for i := range servers {
+		for _, l := range listens(servers[i].Block) {
+			at := listenAddr{host: l.host, port: l.port}
+			if !isLoopback(l.host) && !tlsSockets[at] {
+				sockets[at] = append(sockets[at], servers[i])
+			}
+		}
 	}
-	return len(named) > 0 && !slices.ContainsFunc(named, func(s Directive) bool { return !redirectsAll(s.Block, name) })
+	onHTTPPort := false
+	for at, blocks := range sockets {
+		onHTTPPort = onHTTPPort || at.port == httpPort
+		named := slices.DeleteFunc(slices.Clone(blocks), func(s Directive) bool { return !slices.Contains(serverNames(s.Block), name) })
+		if len(named) > 0 {
+			blocks = named
+		}
+		if slices.ContainsFunc(blocks, func(s Directive) bool { return !redirectsAll(s.Block, name) }) {
+			return false
+		}
+	}
+	return onHTTPPort
 }
 
 // redirectsAll reports whether the block sends every request for name to
-// HTTPS: by a statement at server level, in "location /", or in an "if" on the
-// host or scheme. A redirect of one path only does not count.
+// HTTPS: by a statement at server level or in an "if" on the host or scheme,
+// or by "location /" when every other location redirects too. ACME challenges
+// may stay on HTTP.
 func redirectsAll(block []Directive, name string) bool {
-	return slices.ContainsFunc(block, func(d Directive) bool {
-		switch {
-		case d.Name == "if":
+	if slices.ContainsFunc(block, func(d Directive) bool {
+		if d.Name == "if" {
 			return coversName(d.Args, name) && slices.ContainsFunc(d.Block, isHTTPSRedirect)
-		case d.Name == "location" && slices.Equal(d.Args, []string{"/"}):
-			return slices.ContainsFunc(d.Block, isHTTPSRedirect)
-		default:
-			return isHTTPSRedirect(d)
 		}
-	})
+		return isHTTPSRedirect(d)
+	}) {
+		return true
+	}
+	root := false
+	for _, d := range block {
+		if d.Name != "location" || len(d.Args) == 0 || strings.HasPrefix(d.Args[len(d.Args)-1], "/.well-known/acme-challenge") {
+			continue
+		}
+		nested := slices.ContainsFunc(d.Block, func(c Directive) bool { return c.Name == "location" })
+		if nested || !slices.ContainsFunc(d.Block, isHTTPSRedirect) {
+			return false
+		}
+		root = root || slices.Equal(d.Args, []string{"/"})
+	}
+	return root
 }
 
 func isHTTPSRedirect(d Directive) bool { //nolint:gocritic // signature of slices.ContainsFunc

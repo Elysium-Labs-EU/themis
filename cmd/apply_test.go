@@ -599,3 +599,34 @@ func TestRecordRevertDataMerges(t *testing.T) {
 		t.Errorf("entries = %+v", snap.Entries)
 	}
 }
+
+// A fix's Notice is shown by plan, and by apply before the host changes.
+func TestNoticeShownBeforeApply(t *testing.T) {
+	buf := &bytes.Buffer{}
+	printedFirst := false
+	f := unsatisfiedFix("A-FIX", "fix with a notice", func() ([]byte, error) {
+		printedFirst = strings.Contains(buf.String(), "cannot be undone")
+		return []byte("a"), nil
+	})
+	f.Notice = "this cannot be undone"
+	withRegistry(t, map[string]fix.Fix{"A-FIX": f})
+
+	applyCmd.SetOut(buf)
+	defer applyCmd.SetOut(nil)
+	if err := runApply(applyCmd, filepath.Join(t.TempDir(), "state.json")); err != nil {
+		t.Fatal(err)
+	}
+	if !printedFirst {
+		t.Errorf("notice not printed before Apply: %q", buf.String())
+	}
+
+	planned := &bytes.Buffer{}
+	planCmd.SetOut(planned)
+	defer planCmd.SetOut(nil)
+	if err := planCmd.RunE(planCmd, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(planned.String(), "cannot be undone") {
+		t.Errorf("plan output = %q, want the notice", planned.String())
+	}
+}

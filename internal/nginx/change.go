@@ -38,6 +38,13 @@ func nextMark(content string) int {
 
 func mark(n int) string { return fmt.Sprintf("(themis#%d)", n) }
 
+// needsNewline reports whether text inserted at offset at must end with its own
+// newline. A newline already there may belong to an earlier insertion, and
+// rolling that one back would leave the rest of the line behind our comment.
+func needsNewline(content string, at int) bool {
+	return at == len(content) || content[at] != '\n' || markPattern.MatchString(content[at:])
+}
+
 // Undo reverses changes, latest first, and keeps the rest of content. Pure.
 func Undo(content string, changes []Change) (string, error) {
 	for _, c := range slices.Backward(changes) {

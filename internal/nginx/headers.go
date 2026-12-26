@@ -243,7 +243,7 @@ func insertion(content string, body int, lines []string, n int) (e edit, ok bool
 		return edit{}, false
 	}
 	added := "\n\t" + strings.Join(lines, "\n\t") + " # " + mark(n)
-	if body == len(content) || content[body] != '\n' {
+	if needsNewline(content, body) {
 		added += "\n"
 	}
 	return edit{added, body, body}, true

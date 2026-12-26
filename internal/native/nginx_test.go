@@ -147,3 +147,12 @@ func TestNginxCertFinding(t *testing.T) {
 		t.Errorf("finding = %+v", got)
 	}
 }
+
+func TestNginxHSTSFinding(t *testing.T) {
+	if f := nginxHSTSFinding(true); f != nil {
+		t.Errorf("compliant = %+v, want no finding", f)
+	}
+	if f := nginxHSTSFinding(false); f == nil || f.TestID != fix.NginxHSTSTestID {
+		t.Errorf("finding = %+v", f)
+	}
+}

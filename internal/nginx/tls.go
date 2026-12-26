@@ -210,7 +210,7 @@ func (r *TLSReport) insert(content string, n int) (e edit, ok bool) {
 	for _, name := range r.Missing {
 		added.WriteString("\n\t" + name + " " + values[name] + "; # " + mark(n))
 	}
-	if at == len(content) || content[at] != '\n' {
+	if needsNewline(content, at) {
 		added.WriteString("\n")
 	}
 	return edit{added.String(), at, at}, true

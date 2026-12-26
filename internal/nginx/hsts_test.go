@@ -58,3 +58,74 @@ func TestHSTSPolicy(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+func TestAssessHSTSEveryPlainSocket(t *testing.T) {
+	const redirect = "return 301 https://$host$request_uri;"
+	cases := map[string]string{
+		"other port":           "server { listen 8080; server_name a.com; }\n",
+		"IPv6 default":         "server { listen 80 default_server; listen [::]:80 default_server; server_name _; }\n",
+		"specific address":     "server { listen 10.0.0.1:80; server_name intranet.lan; }\n",
+		"location beside root": "server { listen 80; server_name a.com; location / { " + redirect + " } location /app { return 200 x; } }\n",
+	}
+	for name, extra := range cases {
+		t.Run(name, func(t *testing.T) {
+			if !assessHSTS(t, hstsTLS+hstsRedirect+extra, nil).Compliant() {
+				t.Error("HSTS planned although plain HTTP is served")
+			}
+		})
+	}
+	acme := "server { listen 80; server_name a.com; location /.well-known/acme-challenge/ { root /a; } location / { " + redirect + " } }\n"
+	if assessHSTS(t, hstsTLS+acme, nil).Compliant() {
+		t.Error("an ACME location must not block HSTS")
+	}
+}
+
+func TestAssessHSTSEveryCertificate(t *testing.T) {
+	for _, listen := range []string{"[::]:443 ssl", "8443 ssl"} {
+		servers := hstsTLS + hstsRedirect + "server { listen " + listen + "; server_name a.com; ssl_certificate bad.pem; }\n"
+		config, err := Parse("# configuration file /etc/nginx/nginx.conf:\nhttp {\n" + servers + "}\n")
+		if err != nil {
+			t.Fatal(err)
+		}
+		report := AssessHSTS(config, func(files []string, _ string) error {
+			if files[0] == "/etc/nginx/bad.pem" {
+				return errors.New("expired")
+			}
+			return nil
+		})
+		if !report.Compliant() {
+			t.Errorf("%s: HSTS planned despite a bad certificate", listen)
+		}
+	}
+}
+
+func TestAssessHSTSNeverCopiesOperatorValue(t *testing.T) {
+	operator := "server { listen 443 ssl; server_name b.com; ssl_certificate c.pem;\n" +
+		"add_header Strict-Transport-Security max-age=31536000;\nlocation /x { add_header X-A 1; } }\n"
+	config := "http {\n" + operator + hstsTLS + hstsRedirect + "}\n"
+	report := assessHSTS(t, operator+hstsTLS+hstsRedirect, nil)
+	got, _, err := report.Rewrite("/etc/nginx/nginx.conf", config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(got, "31536000"); n != 1 {
+		t.Errorf("operator value appears %d times: %q", n, got)
+	}
+}
+
+func TestAssessHSTSRedirectForms(t *testing.T) {
+	for statement, want := range map[string]bool{
+		"rewrite ^ https://a.com$request_uri permanent;":                          true,
+		"rewrite ^/x https://a.com permanent;":                                    false,
+		"if ($scheme != https) { return 301 https://a.com; }":                     true,
+		"if ($http_host = a.com) { return 301 https://a.com; }":                   true,
+		"if ($arg_x = 1) { return 301 https://a.com; }":                           false,
+		`if ($themis_https ~ "^http:(?:a\.com)/") { return 301 https://a.com; }`:  true,
+		`if ($themis_https ~ "^http:(?:aa\.com)/") { return 301 https://a.com; }`: false,
+	} {
+		servers := hstsTLS + "server { listen 80; server_name a.com; " + statement + " }\n"
+		if got := !assessHSTS(t, servers, nil).Compliant(); got != want {
+			t.Errorf("%s: planned = %v, want %v", statement, got, want)
+		}
+	}
+}

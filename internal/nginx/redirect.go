@@ -396,7 +396,7 @@ func (r RedirectReport) Rewrite(file, content string) (string, []Change, error) 
 		}
 		text := redirectBlock(r.Redirects[i].Names, next)
 		next++
-		if at == len(content) || content[at] != '\n' {
+		if needsNewline(content, at) {
 			text += "\n"
 		}
 		edits = append(edits, edit{text, at, at})
