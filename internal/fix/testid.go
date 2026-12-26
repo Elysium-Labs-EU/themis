@@ -7,4 +7,5 @@ const (
 	Fail2banTestID           = "THEMIS-FAIL2BAN"
 	UnattendedUpgradesTestID = "THEMIS-UNATTENDED-UPGRADES"
 	NginxTLSTestID           = "THEMIS-NGINX-TLS"
+	NginxRedirectTestID      = "THEMIS-NGINX-REDIRECT"
 )

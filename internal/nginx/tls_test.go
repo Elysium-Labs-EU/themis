@@ -30,7 +30,7 @@ func apply(t *testing.T, r *TLSReport, files []string) []string {
 	t.Helper()
 	out := append([]string(nil), files...)
 	for i := 0; i < len(out); i += 2 {
-		updated, err := r.Rewrite(out[i], out[i+1])
+		updated, _, err := r.Rewrite(out[i], out[i+1])
 		if err != nil {
 			t.Fatalf("Rewrite %s: %v", out[i], err)
 		}
@@ -65,13 +65,13 @@ func TestAssessTLSRewrite(t *testing.T) {
 		t.Fatalf("weak=%v missing=%v shared=%v", r.Weak, r.Missing, r.Shared)
 	}
 	out := apply(t, &r, files)
-	wantMain := "http {\n\tssl_protocols " + ModernProtocols + ";\n\tssl_ciphers " + ModernCiphers + ";\n\t" +
-		"# themis disabled: ssl_protocols TLSv1 TLSv1.1 TLSv1.2;\n # old\n\tinclude sites/*;\n}\n"
+	wantMain := "http {\n\tssl_protocols " + ModernProtocols + "; # (themis#2)\n\tssl_ciphers " + ModernCiphers + "; # (themis#2)\n\t" +
+		"# themis disabled: ssl_protocols TLSv1 TLSv1.1 TLSv1.2; (themis#1)\n # old\n\tinclude sites/*;\n}\n"
 	if out[1] != wantMain {
 		t.Errorf("main = %q, want %q", out[1], wantMain)
 	}
-	wantSite := "server { listen 443 ssl; # themis disabled: ssl_protocols TLSv1.1;\n " +
-		"# themis disabled: ssl_ciphers HIGH:!aNULL;\n }\nserver { listen 443 ssl; ssl_protocols TLSv1.3; }\n\n"
+	wantSite := "server { listen 443 ssl; # themis disabled: ssl_protocols TLSv1.1; (themis#1)\n " +
+		"# themis disabled: ssl_ciphers HIGH:!aNULL; (themis#2)\n }\nserver { listen 443 ssl; ssl_protocols TLSv1.3; }\n\n"
 	if out[3] != strings.TrimSuffix(wantSite, "\n") {
 		t.Errorf("site = %q, want %q", out[3], wantSite)
 	}
@@ -92,7 +92,7 @@ func TestAssessTLSSharedSnippet(t *testing.T) {
 func TestRewriteStaleContent(t *testing.T) {
 	r := assess(t, mainFile, "http { ssl_protocols TLSv1; server { listen 443 ssl; } }")
 	for _, stale := range []string{"", "http { gzip on; server { listen 443 ssl; } } # ............"} {
-		if _, err := r.Rewrite(mainFile, stale); err == nil {
+		if _, _, err := r.Rewrite(mainFile, stale); err == nil {
 			t.Errorf("Rewrite(%q) succeeded", stale)
 		}
 	}
