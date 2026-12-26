@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -118,25 +119,27 @@ func newCheckCmd() *cobra.Command {
 				return err
 			}
 			var findings []audit.Finding
+			var failures []audit.SourceFailure
 			err = ui.WithSpinner("Running audit...", func() error {
 				var srcs []audit.Source
 				srcs, err = audit.Enabled(checkSourceConfig(opCfg.Sources, readCheckFlags(cmd)))
 				if err != nil {
 					return err
 				}
-				findings, err = audit.Run(cmd.Context(), srcs)
-				return err
+				findings, failures = audit.Run(cmd.Context(), srcs)
+				return nil
 			})
 			if err != nil {
 				return err
 			}
+			printSourceFailures(cmd.OutOrStdout(), failures)
 			fixes, err := resolveCheckFixes()
 			if err != nil {
 				return err
 			}
 			report := checkreport.Build(findings, fixes)
-			printCheckReport(cmd.OutOrStdout(), report, showAll)
-			return nil
+			printCheckReport(cmd.OutOrStdout(), &report, showAll)
+			return audit.IncompleteError(failures)
 		},
 	}
 
@@ -331,14 +334,47 @@ func printDrift(out io.Writer, drift []checkreport.Finding) {
 	for i := range drift {
 		_, _ = fmt.Fprintf(out, "  %s %s\n", ui.TextBold.Render(drift[i].TestID), drift[i].Description)
 		if drift[i].Details != "" {
-			_, _ = fmt.Fprintf(out, "      %s\n", ui.TextMuted.Render(drift[i].Details))
+			_, _ = fmt.Fprintf(out, "      %s\n", ui.TextMuted.Render(sanitizeForTerminal(drift[i].Details)))
 		}
 	}
 	_, _ = fmt.Fprintf(out, "  run %s to re-apply\n\n", ui.TextCommand.Render("themis apply"))
 }
 
-func printCheckReport(out io.Writer, report checkreport.Report, showAll bool) {
+// printUnverified lists applied fixes that could not be checked for drift,
+// each with the reason. No-op when there is none.
+func printUnverified(out io.Writer, unverified []checkreport.Finding) {
+	if len(unverified) == 0 {
+		return
+	}
+	_, _ = fmt.Fprintf(out, "%s %d applied fix(es) could not be verified:\n",
+		ui.LabelWarning.Render("!"), len(unverified))
+	for i := range unverified {
+		_, _ = fmt.Fprintf(out, "  %s\n", ui.TextBold.Render(unverified[i].TestID))
+		_, _ = fmt.Fprintf(out, "      %s\n", ui.TextMuted.Render(sanitizeForTerminal(unverified[i].Details)))
+	}
+	_, _ = fmt.Fprintln(out)
+}
+
+// printSourceFailures lists the audit sources that failed, so the report
+// below it does not read as complete. No-op when there is none.
+func printSourceFailures(out io.Writer, failures []audit.SourceFailure) {
+	if len(failures) == 0 {
+		return
+	}
+	_, _ = fmt.Fprintf(out, "%s %d audit source(s) failed, this report is incomplete:\n",
+		ui.LabelError.Render("!"), len(failures))
+	for _, f := range failures {
+		_, _ = fmt.Fprintf(out, "  %s %s\n", ui.TextBold.Render(friendlySourceName(f.Source)), sanitizeForTerminal(f.Err.Error()))
+		if uerr, ok := errors.AsType[*ui.UserError](f.Err); ok && uerr.Hint != "" {
+			_, _ = fmt.Fprintf(out, "      run %s\n", ui.TextCommand.Render(uerr.Hint))
+		}
+	}
+	_, _ = fmt.Fprintln(out)
+}
+
+func printCheckReport(out io.Writer, report *checkreport.Report, showAll bool) {
 	printDrift(out, report.Drift)
+	printUnverified(out, report.Unverified)
 
 	shown, deemphasized := partitionFindings(report.Findings, showAll)
 

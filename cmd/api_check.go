@@ -32,10 +32,19 @@ type apiDrift struct {
 	Details     string `json:"details"`
 }
 
+type apiSourceFailure struct {
+	Source string `json:"source"`
+	Error  string `json:"error"`
+}
+
 type apiCheckResult struct {
 	Findings       []apiFinding `json:"findings"`
 	UnmatchedFixes []apiFix     `json:"unmatched_fixes"`
 	Drift          []apiDrift   `json:"drift"`
+	// Unverified has the shape of Drift: applied fixes that could not be
+	// checked, with the reason in details.
+	Unverified     []apiDrift         `json:"unverified"`
+	SourceFailures []apiSourceFailure `json:"source_failures"`
 }
 
 var apiCheckCmd = &cobra.Command{
@@ -76,6 +85,15 @@ Output schema (stdout, JSON):
       -- fixes a prior ` + "`themis apply`" + ` confirmed satisfied that osquery now
          reports as no longer holding; kept separate from "findings" since
          it's a regression, not a fresh suggestion
+    ],
+    "unverified": [
+      { "test_id": string, "description": string, "details": string }
+      -- applied fixes that could not be checked for drift; "details" says why
+    ],
+    "source_failures": [
+      { "source": string, "error": string }
+      -- audit sources that failed; the other sources still ran, so the
+         report is incomplete and the exit code is 1
     ]
   }
 
@@ -84,7 +102,7 @@ Error schema (stderr, JSON):
 
 Exit codes:
   0  success
-  1  error`,
+  1  error; stdout still has the report when only audit sources failed`,
 	Example: `  themis api check
   themis api check | jq '.findings[] | select(.actionable)'
   themis api check | jq '[.findings[].fixes[] | select(.satisfied == false)]'`,
@@ -100,10 +118,7 @@ Exit codes:
 		if err != nil {
 			return writeJSONErr(cmd, err)
 		}
-		findings, err := audit.Run(cmd.Context(), srcs)
-		if err != nil {
-			return writeJSONErr(cmd, err)
-		}
+		findings, failures := audit.Run(cmd.Context(), srcs)
 		fixes, err := resolveCheckFixes()
 		if err != nil {
 			return writeJSONErr(cmd, err)
@@ -114,6 +129,8 @@ Exit codes:
 			Findings:       make([]apiFinding, 0, len(report.Findings)),
 			UnmatchedFixes: make([]apiFix, 0, len(report.Unmatched)),
 			Drift:          make([]apiDrift, 0, len(report.Drift)),
+			Unverified:     make([]apiDrift, 0, len(report.Unverified)),
+			SourceFailures: make([]apiSourceFailure, 0, len(failures)),
 		}
 		for _, f := range report.Findings {
 			fs := make([]apiFix, 0, len(f.Fixes))
@@ -137,7 +154,19 @@ Exit codes:
 		for _, d := range report.Drift {
 			result.Drift = append(result.Drift, apiDrift{TestID: d.TestID, Description: d.Description, Details: d.Details})
 		}
+		for _, u := range report.Unverified {
+			result.Unverified = append(result.Unverified, apiDrift{TestID: u.TestID, Description: u.Description, Details: u.Details})
+		}
+		for _, f := range failures {
+			result.SourceFailures = append(result.SourceFailures, apiSourceFailure{Source: f.Source, Error: f.Err.Error()})
+		}
 
-		return writeJSON(cmd, result)
+		if err := writeJSON(cmd, result); err != nil {
+			return err
+		}
+		if err := audit.IncompleteError(failures); err != nil {
+			return writeJSONErr(cmd, err)
+		}
+		return nil
 	},
 }
