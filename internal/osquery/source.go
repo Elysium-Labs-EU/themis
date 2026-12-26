@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/Elysium-Labs-EU/themis/internal/audit"
@@ -16,9 +17,12 @@ import (
 // without a real osqueryi binary.
 type queryFunc func(ctx context.Context, sql string) ([]Row, error)
 
+// sshdFunc returns sshd's effective config, as SSHDEffectiveConfig does.
+type sshdFunc func(ctx context.Context) (string, error)
+
 // Source detects drift: themis fixes that a prior `themis apply` run
 // confirmed satisfied (per the persisted state.Snapshot) but that no
-// longer hold, re-verified independently via osquery. It plugs into
+// longer hold, re-verified independently via osquery and sshd. It plugs into
 // audit.Run alongside lynis and themis-native, but — unlike them — only
 // ever reports on fixes this host has actually applied before; a fix
 // that was never applied has nothing to drift from.
@@ -27,8 +31,13 @@ type queryFunc func(ctx context.Context, sql string) ([]Row, error)
 // treated as "nothing to report" rather than an error: osquery is an
 // optional dependency only needed for drift detection, and most hosts
 // won't have run `themis apply` (or installed osquery) yet.
+//
+// A check that cannot be answered becomes an "unverified" finding for that
+// one fix. It never counts as satisfied and never fails the source.
 type Source struct {
+	installed func() bool
 	query     queryFunc
+	sshd      sshdFunc
 	statePath string
 }
 
@@ -36,7 +45,7 @@ type Source struct {
 // overrides state.DefaultPath — pass "" in production to use the
 // default.
 func NewSource(statePath string) Source {
-	return Source{statePath: statePath, query: Query}
+	return Source{statePath: statePath, installed: Installed, query: Query, sshd: SSHDEffectiveConfig}
 }
 
 // init registers osquery in the audit source registry so the command
@@ -55,17 +64,13 @@ func init() {
 	})
 }
 
-// newSourceWith builds a Source with an injected query func, for tests.
-func newSourceWith(statePath string, query queryFunc) Source {
-	return Source{statePath: statePath, query: query}
-}
-
 // Name identifies this source as "osquery".
 func (Source) Name() string { return "osquery" }
 
-// Run loads the last apply snapshot, re-verifies via osquery every
-// applied fix this package has a DriftCheck for, and returns a
-// drift-kind Finding for each that no longer holds.
+// Run loads the last apply snapshot, re-verifies every applied fix this
+// package has a check for, and returns a drift-kind Finding for each that
+// no longer holds and an unverified-kind Finding for each it could not
+// check.
 func (s Source) Run(ctx context.Context) ([]audit.Finding, error) {
 	path := s.statePath
 	if path == "" {
@@ -80,12 +85,16 @@ func (s Source) Run(ctx context.Context) ([]audit.Finding, error) {
 		return nil, nil // apply has never run — nothing to have drifted from
 	}
 
+	if !s.installed() {
+		return nil, nil // drift detection is opt-in
+	}
+
 	applied := make(map[string]time.Time, len(snap.Entries))
 	for _, e := range snap.Entries {
 		applied[e.TestID] = snap.AppliedAt
 	}
 
-	var findings []audit.Finding
+	findings := s.sshFindings(ctx, applied)
 	for _, c := range Checks {
 		appliedAt, wasApplied := applied[c.TestID]
 		if !wasApplied {
@@ -93,17 +102,60 @@ func (s Source) Run(ctx context.Context) ([]audit.Finding, error) {
 		}
 		rows, err := s.query(ctx, c.Query)
 		if err != nil {
-			if errors.Is(err, ErrNotInstalled) {
-				return nil, nil // osquery not installed — drift detection is opt-in
-			}
-			return nil, fmt.Errorf("checking %s for drift: %w", c.TestID, err)
+			findings = append(findings, unverifiedFinding(c.TestID, appliedAt, err.Error()))
+			continue
 		}
 		if c.Satisfied(rows) {
 			continue
 		}
-		findings = append(findings, driftFinding(c, appliedAt))
+		findings = append(findings, driftFinding(c.TestID, c.Description, appliedAt, "no longer satisfied"))
 	}
 	return findings, nil
+}
+
+// sshFindings re-verifies the applied SSH fixes against one read of sshd's
+// effective config. It does not run sshd when no SSH fix was applied.
+func (s Source) sshFindings(ctx context.Context, applied map[string]time.Time) []audit.Finding {
+	var checks []SSHDriftCheck
+	for _, c := range SSHChecks {
+		if _, ok := applied[c.TestID]; ok {
+			checks = append(checks, c)
+		}
+	}
+	if len(checks) == 0 {
+		return nil
+	}
+
+	effective, err := s.sshd(ctx)
+	var findings []audit.Finding
+	for _, c := range checks {
+		if err != nil {
+			findings = append(findings, unverifiedFinding(c.TestID, applied[c.TestID], err.Error()+"; run `sshd -T` as root and check "+c.Keyword))
+			continue
+		}
+		if f := sshFinding(c, applied[c.TestID], effective); f != nil {
+			findings = append(findings, *f)
+		}
+	}
+	return findings
+}
+
+// sshFinding decides whether c still holds in effective, the output of
+// `sshd -T`. It returns nil when it does. Pure — no I/O.
+func sshFinding(c SSHDriftCheck, appliedAt time.Time, effective string) *audit.Finding {
+	value, found := sshdValue(effective, c.Keyword)
+	var f audit.Finding
+	switch {
+	case !found:
+		f = unverifiedFinding(c.TestID, appliedAt, "`sshd -T` does not list "+c.Keyword)
+	case strings.EqualFold(value, "no"):
+		return nil
+	default:
+		f = driftFinding(c.TestID, c.Description, appliedAt, fmt.Sprintf(
+			"sshd now uses %q; if `themis apply` does not change this, look for %s in a file that sshd_config includes",
+			c.Keyword+" "+value, c.Keyword))
+	}
+	return &f
 }
 
 // loadSnapshot returns the state.Snapshot at path, or a zero Snapshot
@@ -119,13 +171,26 @@ func loadSnapshot(path string) (state.Snapshot, error) {
 	return snap, nil
 }
 
-// driftFinding builds the audit.Finding reported when c no longer holds.
-// Pure — no I/O.
-func driftFinding(c DriftCheck, appliedAt time.Time) audit.Finding {
+// unverifiedFinding builds the audit.Finding reported when the applied fix
+// testID could not be checked. Pure — no I/O.
+func unverifiedFinding(testID string, appliedAt time.Time, reason string) audit.Finding {
 	return audit.Finding{
-		TestID:      c.TestID,
-		Description: c.Description,
-		Details:     fmt.Sprintf("applied %s, no longer satisfied", appliedAt.Format(time.RFC3339)),
+		TestID:      testID,
+		Description: "could not verify that this fix still holds",
+		Details:     fmt.Sprintf("applied %s, %s", appliedAt.Format(time.RFC3339), reason),
+		Solution:    "-",
+		Kind:        "unverified",
+		Source:      "osquery",
+	}
+}
+
+// driftFinding builds the audit.Finding reported when the applied fix
+// testID no longer holds. Pure — no I/O.
+func driftFinding(testID, description string, appliedAt time.Time, reason string) audit.Finding {
+	return audit.Finding{
+		TestID:      testID,
+		Description: description,
+		Details:     fmt.Sprintf("applied %s, %s", appliedAt.Format(time.RFC3339), reason),
 		Solution:    "-",
 		Kind:        "drift",
 		Source:      "osquery",

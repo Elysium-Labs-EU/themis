@@ -75,6 +75,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y lynis
 
+      # Not best-effort: a skipped osquery test hid queries for a table that
+      # osquery does not have.
+      - name: Install osquery
+        run: sudo bash scripts/install-osquery.sh
+
       # THEMIS_INTEGRATION_MUTATE is intentionally UNSET, so the host-mutating
       # B1 fix apply/revert tests self-skip (they install packages + enable
       # services, which CI can't support). They run for real on OrbStack via

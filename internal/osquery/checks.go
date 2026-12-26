@@ -60,18 +60,15 @@ func sysctlsHold(rows []Row) bool {
 	return true
 }
 
-// sshdConfigDenies builds a Satisfied func for a single sshd_config key
-// whose query already filters to that key: satisfied when any returned
-// row's value matches want. Pure — no I/O.
-func sshdConfigDenies(want string) func([]Row) bool {
-	return func(rows []Row) bool {
-		for _, r := range rows {
-			if strings.EqualFold(r["value"], want) {
-				return true
-			}
+// sshdValue returns the value of keyword in effective, the output of
+// `sshd -T`, or found=false when it is not listed. Pure — no I/O.
+func sshdValue(effective, keyword string) (value string, found bool) {
+	for line := range strings.SplitSeq(effective, "\n") {
+		if k, v, ok := strings.Cut(strings.TrimSpace(line), " "); ok && strings.EqualFold(k, keyword) {
+			return v, true
 		}
-		return false
 	}
+	return "", false
 }
 
 // fail2banActive reports whether systemd_units shows fail2ban.service in
@@ -80,8 +77,32 @@ func fail2banActive(rows []Row) bool {
 	return len(rows) > 0 && rows[0]["active_state"] == "active"
 }
 
+// SSHDriftCheck maps one internal/fix registry TestID to the keyword in
+// sshd's effective config that must still be "no".
+type SSHDriftCheck struct {
+	TestID      string
+	Description string
+	Keyword     string
+}
+
+// SSHChecks is every SSH fix this package re-verifies. They ask sshd
+// itself: current stable osquery (5.24) has no sshd_config table, and its
+// augeas table does not see files that sshd_config includes.
+var SSHChecks = []SSHDriftCheck{
+	{
+		TestID:      "SSH-7408-ROOTLOGIN",
+		Description: "SSH root login was re-enabled since it was last hardened",
+		Keyword:     "permitrootlogin",
+	},
+	{
+		TestID:      "SSH-7408-PASSWDAUTH",
+		Description: "SSH password authentication was re-enabled since it was last hardened",
+		Keyword:     "passwordauthentication",
+	},
+}
+
 // Checks is every fix.Registry TestID this package can independently
-// re-verify via osquery, and how.
+// re-verify via osquery, and how. SSHChecks holds the ones it asks sshd.
 //
 // FIRE-4590 (firewall default-deny) and PKGS-7392 (unattended upgrades)
 // are deliberately not covered here: FIRE-4590 has no single osquery
@@ -89,19 +110,11 @@ func fail2banActive(rows []Row) bool {
 // setups, and PKGS-7392 depends on both a package and a config file
 // together, which osquery's package tables alone can't resolve. Both
 // stay covered by the existing lynis/native sources instead.
+//
+// THEMIS-FAIL2BAN covers only the service. osquery cannot read jail.local,
+// so a disabled sshd jail or a changed banaction is not reported as drift.
+// The native source reports both as a THEMIS-FAIL2BAN finding.
 var Checks = []DriftCheck{
-	{
-		TestID:      "SSH-7408-ROOTLOGIN",
-		Description: "SSH root login was re-enabled since it was last hardened",
-		Query:       "SELECT value FROM sshd_config WHERE key = 'permitrootlogin'",
-		Satisfied:   sshdConfigDenies("no"),
-	},
-	{
-		TestID:      "SSH-7408-PASSWDAUTH",
-		Description: "SSH password authentication was re-enabled since it was last hardened",
-		Query:       "SELECT value FROM sshd_config WHERE key = 'passwordauthentication'",
-		Satisfied:   sshdConfigDenies("no"),
-	},
 	{
 		TestID:      "KRNL-6000",
 		Description: "kernel network hardening sysctls reverted since they were last applied",

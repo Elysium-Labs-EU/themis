@@ -90,17 +90,18 @@ func TestApiCheckCmdRunEErrorsOnUnreadableConfig(t *testing.T) {
 	}
 }
 
-// TestApiCheckCmdRunEErrorsWithoutLynisBinary covers the audit.Run failure
-// branch: with the default config (lynis enabled) and no lynis binary on
-// PATH, RunE must surface the same JSON error schema as the config-load
-// failure above, not a bare Go error.
+// TestApiCheckCmdRunEErrorsWithoutLynisBinary covers a failed source: with
+// the default config (lynis enabled) and no lynis binary on PATH, RunE must
+// surface the same JSON error schema as the config-load failure above, and
+// still write the report with the failure listed.
 func TestApiCheckCmdRunEErrorsWithoutLynisBinary(t *testing.T) {
 	if _, err := exec.LookPath("lynis"); err == nil {
 		t.Skip("lynis is installed on this host; skipping the missing-binary path")
 	}
 	t.Setenv(config.EnvVar, filepath.Join(t.TempDir(), "unused-config.yaml"))
+	withStubbedChecks(t)
 
-	_, stderr, err := runAPICheck(t)
+	stdout, stderr, err := runAPICheck(t)
 	if !errors.Is(err, errAPICommandFailed) {
 		t.Fatalf("RunE error = %v, want errAPICommandFailed", err)
 	}
@@ -111,6 +112,17 @@ func TestApiCheckCmdRunEErrorsWithoutLynisBinary(t *testing.T) {
 	}
 	if payload["error"] == "" {
 		t.Error("expected a non-empty error message")
+	}
+
+	var result apiCheckResult
+	if jerr := json.Unmarshal(stdout.Bytes(), &result); jerr != nil {
+		t.Fatalf("stdout not valid JSON: %v\n%s", jerr, stdout.String())
+	}
+	if len(result.SourceFailures) != 1 || result.SourceFailures[0].Source != "lynis" || result.SourceFailures[0].Error == "" {
+		t.Errorf("source_failures = %+v, want lynis with its error", result.SourceFailures)
+	}
+	if len(result.UnmatchedFixes) == 0 {
+		t.Error("expected the rest of the report despite the failed source")
 	}
 }
 
