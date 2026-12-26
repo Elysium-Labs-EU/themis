@@ -3,6 +3,7 @@ package fix
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -39,6 +40,17 @@ type sysctlState struct {
 	FileExisted bool       `json:"file_existed"`
 }
 
+// mergeSysctlState keeps the first recorded original. A key a later Apply
+// captured for the first time (the hardened set grew) is added. Pure — no I/O.
+func mergeSysctlState(recorded, latest sysctlState) sysctlState {
+	for _, kv := range latest.PrevValues {
+		if !slices.ContainsFunc(recorded.PrevValues, func(r sysctlKV) bool { return r.Key == kv.Key }) {
+			recorded.PrevValues = append(recorded.PrevValues, kv)
+		}
+	}
+	return recorded
+}
+
 func reloadSysctl() error {
 	return runCmd("sysctl", "--system")
 }
@@ -64,6 +76,9 @@ func sysctlFixAt(path string, outRun outputRunner, run cmdRunner, reload func() 
 		},
 		Apply: func() ([]byte, error) {
 			return sysctlApply(path, desired, keys, outRun, reload)
+		},
+		Merge: func(recorded, latest []byte) ([]byte, error) {
+			return mergeState(recorded, latest, mergeSysctlState)
 		},
 		RevertWarn: func([]byte) (string, bool, error) {
 			return driftWarning(path, desired)

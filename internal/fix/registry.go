@@ -27,10 +27,10 @@ type Fix struct {
 	// exempt (interactively, or from --yes/--trust) and calls SetTrust with
 	// it (or "" for no exemption) before Apply runs.
 	SetTrust func(cidr string)
-	// Merge, if set, combines the revert data already recorded for this fix
-	// with that of a later Apply. Without it the later data replaces the
-	// earlier, which loses the originals of anything only the first Apply
-	// changed.
+	// Merge combines the revert data already recorded for this fix with that
+	// of a later Apply, keeping the original state from before the first one.
+	// Without it the later data replaces the earlier and rollback restores
+	// what themis itself had set up, so every registered Fix sets it.
 	Merge  func(recorded, latest []byte) ([]byte, error)
 	TestID string
 	// LynisID is the raw Lynis test ID this fix addresses, when it

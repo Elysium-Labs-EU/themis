@@ -26,3 +26,12 @@ func TestRegistryEntriesHaveConsistentTestIDs(t *testing.T) {
 		}
 	}
 }
+
+// Without Merge a second apply overwrites the original state (issue #202).
+func TestRegistryEntriesKeepOriginalAcrossApplies(t *testing.T) {
+	for id := range Registry {
+		if Registry[id].Merge == nil {
+			t.Errorf("%s: Merge is not set", id)
+		}
+	}
+}

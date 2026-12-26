@@ -3,6 +3,7 @@ package fix
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -11,6 +12,17 @@ type firewallState struct {
 	AllowedPorts        []string `json:"allowed_ports"`
 	WasActive           bool     `json:"was_active"`
 	WasInstalled        bool     `json:"was_installed"`
+}
+
+// mergeFirewallState keeps the first recorded original and adds the ports a
+// later Apply allowed, so Revert removes those too. Pure — no I/O.
+func mergeFirewallState(recorded, latest firewallState) firewallState {
+	for _, port := range latest.AllowedPorts {
+		if !slices.Contains(recorded.AllowedPorts, port) {
+			recorded.AllowedPorts = append(recorded.AllowedPorts, port)
+		}
+	}
+	return recorded
 }
 
 func firewallDefaultDenyFix() Fix {
@@ -26,7 +38,10 @@ func firewallDefaultDenyFixWith(sshdPath string, run cmdRunner, outRun outputRun
 		Description: "enable ufw with a default-deny incoming policy while preserving SSH access",
 		Check:       func() (bool, error) { return firewallCheck(sshdPath, outRun) },
 		Apply:       func() ([]byte, error) { return firewallApply(sshdPath, run, outRun, pkgInstalled) },
-		Revert:      func(data []byte) error { return firewallRevert(data, run) },
+		Merge: func(recorded, latest []byte) ([]byte, error) {
+			return mergeState(recorded, latest, mergeFirewallState)
+		},
+		Revert: func(data []byte) error { return firewallRevert(data, run) },
 	}
 }
 
