@@ -38,6 +38,9 @@ func nextMark(content string) int {
 
 func mark(n int) string { return fmt.Sprintf("(themis#%d)", n) }
 
+// NextMark returns the text of a mark that content does not use yet. Pure.
+func NextMark(content string) string { return mark(nextMark(content)) }
+
 // Undo reverses changes, latest first, and keeps the rest of content. Pure.
 func Undo(content string, changes []Change) (string, error) {
 	for _, c := range slices.Backward(changes) {

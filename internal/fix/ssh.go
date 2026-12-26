@@ -286,24 +286,28 @@ func sshDisableDirectiveFixAt(testID, description, path string, reload func() er
 			if err != nil {
 				return nil, err
 			}
-			updated := setDirective(string(original), key, value)
+			updated, changes := disableDirective(string(original), key, value)
+			data, err := encodeSSHDRecord(sshdRecord{
+				Changes:  changes,
+				Original: nil, // only the edits are recorded
+			})
+			if err != nil {
+				return nil, err
+			}
 			if err := writeFile(path, []byte(updated), 0o600); err != nil {
 				return nil, err
 			}
 			if err := reload(); err != nil {
-				return original, err
+				return data, err
 			}
-			return original, nil
+			return data, nil
 		},
-		Merge: keepRecorded,
-		RevertWarn: func(original []byte) (string, bool, error) {
-			return driftWarning(path, setDirective(string(original), key, value))
+		Merge: mergeSSHDRecords,
+		RevertWarn: func(data []byte) (string, bool, error) {
+			return sshdRevertWarn(path, data, key, value)
 		},
-		Revert: func(original []byte) error {
-			if err := writeFile(path, original, 0o600); err != nil {
-				return err
-			}
-			return reload()
+		Revert: func(data []byte) error {
+			return revertSSHD(path, data, key, value, reload)
 		},
 	}
 }
