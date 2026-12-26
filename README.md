@@ -12,7 +12,7 @@ Audits a Debian or Ubuntu host, fixes what it finds, and keeps it fixed. The wor
 sudo themis check      # audit and list actionable findings
 sudo themis plan       # show which fixes would be applied
 sudo themis apply      # apply unsatisfied fixes, saving rollback state
-sudo themis rollback   # undo the last apply
+sudo themis rollback   # undo the applied fixes
 ```
 
 Findings come from pluggable sources. Lynis is one of them, not the whole tool. Sources detect; themis fixes.
@@ -152,7 +152,7 @@ Drift detection is optional and self-skipping. With no osqueryi and no prior app
 | `themis check` | Run an audit and list actionable findings, `--all` shows the rest |
 | `themis plan` | Show which fixes would be applied |
 | `themis apply` | Apply unsatisfied fixes and save rollback state |
-| `themis rollback` | Revert the fixes from the last apply |
+| `themis rollback` | Restore the state from before the fixes were first applied |
 | `themis config path\|get\|set` | Read or write single config values |
 | `themis schedule enable\|disable\|status` | Manage a recurring scan |
 | `themis api check` | Return findings merged with fixes as JSON |

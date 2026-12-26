@@ -26,6 +26,7 @@ func autoUpdatesFixWith(path string, run cmdRunner, pkgInstalled pkgChecker) Fix
 		Description: "enable unattended-upgrades for automatic security updates",
 		Check:       func() (bool, error) { return autoUpdatesCheck(path, pkgInstalled) },
 		Apply:       func() ([]byte, error) { return autoUpdatesApply(path, run, pkgInstalled) },
+		Merge:       keepRecorded,
 		RevertWarn:  func(data []byte) (string, bool, error) { return autoUpdatesRevertWarn(data, path) },
 		Revert:      func(data []byte) error { return autoUpdatesRevert(data, path, run) },
 	}

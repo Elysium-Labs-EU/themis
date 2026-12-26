@@ -295,6 +295,7 @@ func sshDisableDirectiveFixAt(testID, description, path string, reload func() er
 			}
 			return original, nil
 		},
+		Merge: keepRecorded,
 		RevertWarn: func(original []byte) (string, bool, error) {
 			return driftWarning(path, setDirective(string(original), key, value))
 		},
