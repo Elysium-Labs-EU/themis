@@ -27,7 +27,7 @@ func TestKilledApplyKeepsRollbackRecord(t *testing.T) {
 			return []byte("original"), syscall.Kill(os.Getpid(), syscall.SIGKILL)
 		}
 		var snap state.Snapshot
-		_, _ = applyAndSave(&cobra.Command{}, filepath.Join(dir, "state.json"), apply, PlannedFix{TestID: "KRNL-6000"}, &snap)
+		_, _ = applyAndSave(&cobra.Command{}, filepath.Join(dir, "state.json"), apply, &PlannedFix{TestID: "KRNL-6000"}, &snap)
 		select {} // wait for the signal
 	}
 
@@ -59,7 +59,7 @@ func TestFailedApplyDropsWhatItRecorded(t *testing.T) {
 	}
 
 	var snap state.Snapshot
-	outcome, err := applyAndSave(&cobra.Command{}, path, apply, PlannedFix{TestID: "KRNL-6000"}, &snap)
+	outcome, err := applyAndSave(&cobra.Command{}, path, apply, &PlannedFix{TestID: "KRNL-6000"}, &snap)
 	if err != nil || outcome != outcomeFailed {
 		t.Fatalf("applyAndSave = %v, %v", outcome, err)
 	}
@@ -69,7 +69,7 @@ func TestFailedApplyDropsWhatItRecorded(t *testing.T) {
 
 	// What an earlier run recorded stays.
 	snap.Entries = []state.Entry{{TestID: "KRNL-6000", RevertData: []byte(`{}`)}}
-	if _, rerunErr := applyAndSave(&cobra.Command{}, path, apply, PlannedFix{TestID: "KRNL-6000"}, &snap); rerunErr != nil {
+	if _, rerunErr := applyAndSave(&cobra.Command{}, path, apply, &PlannedFix{TestID: "KRNL-6000"}, &snap); rerunErr != nil {
 		t.Fatal(rerunErr)
 	}
 	saved, err := state.Load(path)
@@ -93,7 +93,7 @@ func TestApplyStopsWhenItCannotRecord(t *testing.T) {
 	}
 
 	var snap state.Snapshot
-	if _, err := applyAndSave(&cobra.Command{}, filepath.Join(seed, "state.json"), apply, PlannedFix{TestID: "KRNL-6000"}, &snap); err == nil {
+	if _, err := applyAndSave(&cobra.Command{}, filepath.Join(seed, "state.json"), apply, &PlannedFix{TestID: "KRNL-6000"}, &snap); err == nil {
 		t.Error("applyAndSave = nil error, want the run to stop")
 	}
 }
@@ -115,7 +115,7 @@ func TestApplyMergesWithEarlierRunsOnly(t *testing.T) {
 
 	snap := state.Snapshot{Entries: []state.Entry{{TestID: testID, RevertData: []byte("x")}}}
 	path := filepath.Join(t.TempDir(), "state.json")
-	if _, err := applyAndSave(&cobra.Command{}, path, apply, PlannedFix{TestID: testID}, &snap); err != nil {
+	if _, err := applyAndSave(&cobra.Command{}, path, apply, &PlannedFix{TestID: testID}, &snap); err != nil {
 		t.Fatal(err)
 	}
 	if got := string(snap.Entries[0].RevertData); got != "xf" {

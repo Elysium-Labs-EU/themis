@@ -151,7 +151,7 @@ Drift detection is optional and self-skipping. With no osqueryi and no prior app
 | `themis init` | Scaffold a commented `config.yaml`, interactive or `--yes` |
 | `themis check` | Run an audit and list actionable findings, `--all` shows the rest |
 | `themis plan` | Show which fixes would be applied |
-| `themis apply` | Apply unsatisfied fixes and save rollback state |
+| `themis apply` | Apply unsatisfied fixes and save rollback state. HSTS is only applied with `--hsts` |
 | `themis rollback` | Restore the state from before the fixes were first applied |
 | `themis config path\|get\|set` | Read or write single config values |
 | `themis schedule enable\|disable\|status` | Manage a recurring scan |

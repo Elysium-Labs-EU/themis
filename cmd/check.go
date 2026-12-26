@@ -299,9 +299,19 @@ func printUnmatchedFixes(out io.Writer, unmatched []checkreport.Fix) {
 		if !f.Satisfied {
 			status = ui.FixIcon("○ not satisfied", ui.StatusPending)
 		}
+		if len(f.Skipped) > 0 {
+			status = ui.FixIcon("○ waiting", ui.StatusWarned)
+		}
 		_, _ = fmt.Fprintf(out, "  %s %s — %s\n", status, f.TestID, f.Description)
-		if !f.Satisfied {
-			_, _ = fmt.Fprintf(out, "      run %s\n", ui.TextCommand.Render("themis apply"))
+		for _, reason := range f.Skipped {
+			_, _ = fmt.Fprintf(out, "      %s\n", sanitizeForTerminal(reason))
+		}
+		if !f.Satisfied && len(f.Skipped) == 0 {
+			command := "themis apply"
+			if f.ApplyFlag != "" {
+				command += " --" + f.ApplyFlag
+			}
+			_, _ = fmt.Fprintf(out, "      run %s\n", ui.TextCommand.Render(command))
 		}
 	}
 }

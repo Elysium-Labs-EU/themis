@@ -193,6 +193,9 @@ var killHosts = map[string]func(*testing.T) killHost{
 	NginxRedirectTestID: nginxKillHost(redirectSite, func(f *fakeNginx, run cmdRunner) Fix {
 		return nginxRedirectFixWith(f.output, run, func([]string, string) error { return nil })
 	}),
+	NginxHSTSTestID: nginxKillHost(hstsSite, func(f *fakeNginx, run cmdRunner) Fix {
+		return nginxHSTSFixWith(f.output, run, func([]string, string) error { return nil })
+	}),
 }
 
 func TestEveryFixHasAKillTest(t *testing.T) {

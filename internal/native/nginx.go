@@ -26,7 +26,12 @@ const (
 
 	nginxDumpTimeout = 30 * time.Second
 	maxNginxDump     = 4 << 20 // far above any real config
-	maxListedServers = 10
+	// nginxPartialTestID reports sites redirected only in part.
+	nginxPartialTestID = "THEMIS-NGINX-REDIRECT-PARTIAL"
+	// nginxHSTSSkippedTestID reports sites that cannot get HSTS.
+	nginxHSTSSkippedTestID = "THEMIS-NGINX-HSTS-SKIPPED"
+	maxListedSkips         = 5 // keeps the list under checkreport's field limit
+	maxListedServers       = 10
 )
 
 // nginxFindings runs every check that needs the effective nginx config. It
@@ -38,17 +43,24 @@ func nginxFindings(ctx context.Context, runner commandRunner, fetch httpFetcher)
 	}
 	servers := nginx.Servers(config)
 	redirect := nginx.AssessRedirect(config, fix.CertificateCheck())
+	hsts := nginx.AssessHSTS(config, fix.CertificateCheck())
 	var findings []audit.Finding
-	for _, f := range []*audit.Finding{
+	for _, f := range append([]*audit.Finding{
 		nginxServersFinding(servers), nginxCSPFinding(servers), nginxTLSFinding(config),
-		nginxHeadersFinding(config), nginxRedirectFinding(redirect), nginxCertFinding(redirect.Skipped),
-	} {
+		nginxHeadersFinding(config), nginxHSTSFinding(hsts.Compliant()), nginxHSTSSkippedFinding(hsts.Skipped),
+	}, nginxRedirectFindings(redirect)...) {
 		if f != nil {
 			findings = append(findings, *f)
 		}
 	}
 	sites, skipped := httpsSites(servers)
 	return append(findings, securityTxtFindings(ctx, sites, skipped, fetch, time.Now())...)
+}
+
+// nginxRedirectFindings reports each thing the redirect assessment found. An
+// entry is nil when there is nothing of that kind. Pure — no I/O.
+func nginxRedirectFindings(report nginx.RedirectReport) []*audit.Finding { //nolint:gocritic // value, like the other reports
+	return []*audit.Finding{nginxRedirectFinding(report), nginxPartialRedirectFinding(report.Partial), nginxCertFinding(report.Skipped)}
 }
 
 // readNginxConfig reads the config with `nginx -T`, so that included files
@@ -106,9 +118,46 @@ func nginxHeadersFinding(config []nginx.Directive) *audit.Finding {
 	}
 }
 
+// nginxHSTSFinding reports THEMIS-NGINX-HSTS when an HTTPS site whose HTTP
+// requests are redirected sends no Strict-Transport-Security. Pure — no I/O.
+func nginxHSTSFinding(compliant bool) *audit.Finding {
+	if compliant {
+		return nil
+	}
+	return &audit.Finding{
+		TestID:      fix.NginxHSTSTestID,
+		Description: "nginx does not send Strict-Transport-Security for every HTTPS site that redirects HTTP (enable it with: themis apply --hsts)",
+		Details:     "-",
+		Solution:    "-",
+		Kind:        "suggestion",
+		Source:      "themis",
+	}
+}
+
+// nginxHSTSSkippedFinding reports the sites that cannot get
+// Strict-Transport-Security, and what blocks each. Pure — no I/O.
+func nginxHSTSSkippedFinding(skipped []string) *audit.Finding {
+	if len(skipped) == 0 {
+		return nil
+	}
+	parts := make([]string, 0, len(skipped))
+	for _, s := range skipped {
+		parts = append(parts, printable(s, 3*maxSiteEntry))
+	}
+	list := joinCapped(parts, maxListedSkips)
+	return &audit.Finding{
+		TestID:      nginxHSTSSkippedTestID,
+		Description: "nginx cannot send Strict-Transport-Security yet for: " + list,
+		Details:     list,
+		Solution:    "redirect plain HTTP on every listed address to HTTPS (an IPv6 site needs its own 'listen [::]:80;') and fix any certificate problem",
+		Kind:        "suggestion",
+		Source:      "themis",
+	}
+}
+
 // nginxRedirectFinding reports THEMIS-NGINX-REDIRECT when a site served over
 // HTTPS still answers over plain HTTP. Pure — no I/O.
-func nginxRedirectFinding(report nginx.RedirectReport) *audit.Finding {
+func nginxRedirectFinding(report nginx.RedirectReport) *audit.Finding { //nolint:gocritic // value, like the other reports
 	if report.Compliant() {
 		return nil
 	}
@@ -128,6 +177,23 @@ func nginxRedirectFinding(report nginx.RedirectReport) *audit.Finding {
 		Description: description,
 		Details:     list,
 		Solution:    "-",
+		Kind:        "suggestion",
+		Source:      "themis",
+	}
+}
+
+// nginxPartialRedirectFinding reports the sites whose redirect themis leaves
+// alone because it covers only some requests. Pure — no I/O.
+func nginxPartialRedirectFinding(partial []string) *audit.Finding {
+	if len(partial) == 0 {
+		return nil
+	}
+	list := printable(joinCapped(partial, maxListedSkips), 2*maxSiteEntry)
+	return &audit.Finding{
+		TestID:      nginxPartialTestID,
+		Description: "nginx redirects only some plain HTTP requests to HTTPS: " + list,
+		Details:     list,
+		Solution:    "redirect every request at server level, then run themis again",
 		Kind:        "suggestion",
 		Source:      "themis",
 	}

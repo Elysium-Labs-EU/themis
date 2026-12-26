@@ -74,7 +74,7 @@ func TestNginxFindingsChecksSecurityTxt(t *testing.T) {
 	for _, f := range nginxFindings(context.Background(), runner, fetch) {
 		got = append(got, f.TestID)
 	}
-	if want := []string{nginxTestID, nginxCSPTestID, fix.NginxTLSTestID, fix.NginxHeadersTestID, securityTxtTestID}; !slices.Equal(got, want) {
+	if want := []string{nginxTestID, nginxCSPTestID, fix.NginxTLSTestID, fix.NginxHeadersTestID, nginxHSTSSkippedTestID, securityTxtTestID}; !slices.Equal(got, want) {
 		t.Fatalf("test IDs = %v, want %v", got, want)
 	}
 }
@@ -145,5 +145,36 @@ func TestNginxCertFinding(t *testing.T) {
 	got := nginxCertFinding([]string{"a.com: expired"})
 	if got == nil || !strings.Contains(got.Description, "a.com: expired") {
 		t.Errorf("finding = %+v", got)
+	}
+}
+
+func TestNginxHSTSFinding(t *testing.T) {
+	if f := nginxHSTSFinding(true); f != nil {
+		t.Errorf("compliant = %+v, want no finding", f)
+	}
+	if f := nginxHSTSFinding(false); f == nil || f.TestID != fix.NginxHSTSTestID || !strings.Contains(f.Description, "apply --hsts") {
+		t.Errorf("finding = %+v", f)
+	}
+}
+
+func TestNginxHSTSSkippedFinding(t *testing.T) {
+	if f := nginxHSTSSkippedFinding(nil); f != nil {
+		t.Errorf("nothing skipped = %+v, want no finding", f)
+	}
+	f := nginxHSTSSkippedFinding([]string{"a.com: plain HTTP on [::]:80\x1b is not redirected"})
+	if f == nil || f.TestID != nginxHSTSSkippedTestID || !strings.Contains(f.Description, "[::]:80? is") {
+		t.Errorf("finding = %+v", f)
+	}
+}
+
+func TestNginxRedirectReportFindings(t *testing.T) {
+	var got []string
+	for _, f := range nginxRedirectFindings(nginx.RedirectReport{Partial: []string{"a.com: partial"}}) {
+		if f != nil {
+			got = append(got, f.TestID+" "+f.Description)
+		}
+	}
+	if len(got) != 1 || !strings.HasPrefix(got[0], nginxPartialTestID) || !strings.Contains(got[0], "a.com") {
+		t.Errorf("findings = %q, want the partial redirect", got)
 	}
 }

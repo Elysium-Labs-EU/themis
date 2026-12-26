@@ -15,7 +15,7 @@ import (
 // restore what the host looked like before the first one.
 
 // applyRecorded runs f.Apply and records its revert data the way cmd's
-// recordRevertData does, including when Apply fails partway.
+// `apply` does, including when Apply fails partway.
 func applyRecorded(t *testing.T, f Fix, recorded []byte) ([]byte, error) { //nolint:gocritic // test helper
 	t.Helper()
 	data, applyErr := f.Apply(noRecord)

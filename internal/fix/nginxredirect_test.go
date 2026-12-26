@@ -166,3 +166,17 @@ func TestNginxRevertWholeFileState(t *testing.T) {
 	}
 	assertContent(t, f.site, "old\n")
 }
+
+// A block that redirects only some requests is left alone, and named.
+func TestNginxRedirectPartialSkipped(t *testing.T) {
+	site := strings.Replace(redirectSite, "listen 80;\n", "listen 80;\n\tlocation /x {\n\t\treturn 301 https://a.com;\n\t}\n", 1)
+	f := newRedirectFake(t, site)
+	fx := f.redirectFix()
+	if got := fx.Skipped(); len(got) != 1 || !strings.Contains(got[0], "a.com") {
+		t.Errorf("Skipped = %q, want a.com", got)
+	}
+	if data, err := fx.Apply(noRecord); err != nil || data != nil {
+		t.Errorf("Apply = %q, %v; want no change", data, err)
+	}
+	assertContent(t, f.site, site)
+}
