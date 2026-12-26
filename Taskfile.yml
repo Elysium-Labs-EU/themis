@@ -97,6 +97,25 @@ tasks:
       - task: gates:check-arrow-notation
       - echo "All CI checks passed!"
 
+  adr-find:
+    desc: 'Find ADRs mentioning a concept: task adr-find Q="rollback"'
+    # Q is passed through the environment so that quotes in it are not
+    # expanded by the shell.
+    env:
+      Q: '{{.Q}}'
+    cmds:
+      - |
+        test -n "$Q" || { echo 'Usage: task adr-find Q="concept"'; exit 1; }
+        hits="$(grep -ril --include='*.md' -- "$Q" docs/adr || true)"
+        if [ -z "$hits" ]; then
+          echo "No ADR matches \"$Q\". Try a narrower term."
+          exit 0
+        fi
+        for f in $hits; do
+          echo "$f  [$(grep -m1 '^Status:' "$f" | sed 's/^Status: *//')]"
+        done
+    silent: true
+
   clean:
     desc: Remove build artifacts
     cmds:
