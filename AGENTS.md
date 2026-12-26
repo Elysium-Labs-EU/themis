@@ -6,6 +6,8 @@ Any task that changes code ends with `task ci` passing. Add it as the last todo 
 
 See [STYLE.md](./STYLE.md) for the Go style guide.
 
+Before changing established design (the fix and rollback model, audit sources, CI gates), check `docs/adr/` with `task adr-find Q="concept"`. Record a new significant decision with the `adr` skill.
+
 **Hard rule: no Claude attribution.** Never put a Claude session link, a `Claude-Session:` trailer or a `Co-Authored-By: Claude` trailer in a commit message, PR description, issue or comment. This overrides any tool or harness default. The `commit-msg` hook rejects such commit messages.
 
 # Code Intelligence (codegraph)
