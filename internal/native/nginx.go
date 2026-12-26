@@ -39,7 +39,10 @@ func nginxFindings(ctx context.Context, runner commandRunner, fetch httpFetcher)
 	servers := nginx.Servers(config)
 	redirect := nginx.AssessRedirect(config, fix.CertificateCheck())
 	var findings []audit.Finding
-	for _, f := range []*audit.Finding{nginxServersFinding(servers), nginxCSPFinding(servers), nginxTLSFinding(config), nginxRedirectFinding(redirect), nginxCertFinding(redirect.Skipped)} {
+	for _, f := range []*audit.Finding{
+		nginxServersFinding(servers), nginxCSPFinding(servers), nginxTLSFinding(config),
+		nginxHeadersFinding(config), nginxRedirectFinding(redirect), nginxCertFinding(redirect.Skipped),
+	} {
 		if f != nil {
 			findings = append(findings, *f)
 		}
@@ -80,6 +83,22 @@ func nginxTLSFinding(config []nginx.Directive) *audit.Finding {
 	return &audit.Finding{
 		TestID:      fix.NginxTLSTestID,
 		Description: "nginx does not restrict TLS to 1.2/1.3 with modern ciphers",
+		Details:     "-",
+		Solution:    "-",
+		Kind:        "suggestion",
+		Source:      "themis",
+	}
+}
+
+// nginxHeadersFinding reports THEMIS-NGINX-HEADERS when a block of the http
+// context misses a baseline security header. Pure — no I/O.
+func nginxHeadersFinding(config []nginx.Directive) *audit.Finding {
+	if nginx.AssessHeaders(config).Compliant() {
+		return nil
+	}
+	return &audit.Finding{
+		TestID:      fix.NginxHeadersTestID,
+		Description: "nginx does not add all of X-Content-Type-Options, X-Frame-Options and Referrer-Policy (the application may set them itself)",
 		Details:     "-",
 		Solution:    "-",
 		Kind:        "suggestion",

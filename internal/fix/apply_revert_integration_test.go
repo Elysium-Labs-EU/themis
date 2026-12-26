@@ -4,9 +4,11 @@ package fix
 
 import (
 	"bytes"
+	"net/http"
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -447,5 +449,106 @@ func TestIntegrationNginxRedirect(t *testing.T) {
 	data = nil
 	if got, err := os.ReadFile(site); err != nil || string(got) != conf {
 		t.Errorf("%s not restored: %v\n%s", site, err, got)
+	}
+}
+
+// TestIntegrationNginxHeaders drives the fix against a real nginx and reads
+// the headers of real responses, including one proxied from an application
+// that sets its own.
+func TestIntegrationNginxHeaders(t *testing.T) {
+	requireApt(t)
+	requireSystemd(t)
+	requireMutationOptIn(t)
+
+	mustRun(t, "apt-get", "install", "-y", "nginx")
+	mustRun(t, "systemctl", "start", "nginx")
+
+	const (
+		site = "/etc/nginx/sites-available/themis-it-headers"
+		link = "/etc/nginx/sites-enabled/themis-it-headers"
+	)
+	conf := "server {\n\tlisten 127.0.0.1:8480;\n\tadd_header X-Frame-Options DENY;\n" +
+		"\tlocation /static { add_header Cache-Control no-store; return 200 ok; }\n" +
+		"\tlocation /app { proxy_pass http://127.0.0.1:8481; }\n}\n" +
+		"server {\n\tlisten 127.0.0.1:8481;\n\tlocation / { add_header X-Test 1; return 200 ok; }\n}\n" +
+		"server {\n\tlisten 127.0.0.1:8482;\n\tlocation / { return 200 ok; }\n}\n"
+	if err := os.WriteFile(site, []byte(conf), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(link)
+	if err := os.Symlink(site, link); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = os.Remove(link)
+		_ = os.Remove(site)
+		_ = exec.Command("systemctl", "reload", "nginx").Run()
+	})
+	mustRun(t, "systemctl", "reload", "nginx")
+
+	before, err := os.ReadFile("/etc/nginx/nginx.conf")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	fx := nginxHeadersFix()
+	data, err := fx.Apply()
+	t.Cleanup(func() {
+		if data != nil {
+			_ = fx.Revert(data)
+		}
+	})
+	if err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	// A reload is asynchronous: old workers keep answering for a moment.
+	time.Sleep(time.Second)
+
+	get := func(url string) http.Header {
+		resp, getErr := http.Get(url) //nolint:gosec,noctx // fixed loopback URLs in a test
+		if getErr != nil {
+			t.Fatal(getErr)
+		}
+		_ = resp.Body.Close()
+		return resp.Header
+	}
+	const referrer = "strict-origin-when-cross-origin"
+	for url, frame := range map[string]string{
+		"http://127.0.0.1:8480/static": "DENY",       // inherits the operator's value again
+		"http://127.0.0.1:8482/":       "SAMEORIGIN", // inherits from http
+		"http://127.0.0.1:8481/":       "SAMEORIGIN", // location with its own add_header
+	} {
+		h := get(url)
+		for name, want := range map[string]string{"X-Content-Type-Options": "nosniff", "X-Frame-Options": frame, "Referrer-Policy": referrer} {
+			if got := h.Values(name); !slices.Equal(got, []string{want}) {
+				t.Errorf("%s %s = %q, want %q", url, name, got, want)
+			}
+		}
+	}
+	// The application's values arrive once. nginx adds no second copy; the
+	// operator's own DENY is theirs to keep.
+	proxied := get("http://127.0.0.1:8480/app")
+	if got := proxied.Values("Referrer-Policy"); !slices.Equal(got, []string{referrer}) {
+		t.Errorf("proxied Referrer-Policy = %q, want the application's value once", got)
+	}
+	if got := proxied.Values("X-Content-Type-Options"); !slices.Equal(got, []string{"nosniff"}) {
+		t.Errorf("proxied X-Content-Type-Options = %q, want one", got)
+	}
+
+	if ok, checkErr := fx.Check(); checkErr != nil || !ok {
+		t.Errorf("Check after apply = %v, %v", ok, checkErr)
+	}
+	if again, applyErr := fx.Apply(); applyErr != nil || again != nil {
+		t.Errorf("second Apply = %q, %v; want no change", again, applyErr)
+	}
+
+	if err := fx.Revert(data); err != nil {
+		t.Fatalf("Revert: %v", err)
+	}
+	data = nil
+	for path, want := range map[string]string{site: conf, "/etc/nginx/nginx.conf": string(before)} {
+		if got, err := os.ReadFile(path); err != nil || string(got) != want { //nolint:gosec // fixed paths
+			t.Errorf("%s not restored: %v\n%s", path, err, got)
+		}
 	}
 }

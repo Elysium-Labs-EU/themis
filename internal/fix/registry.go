@@ -58,5 +58,6 @@ var Registry = map[string]Fix{
 	"KRNL-6000":           sysctlHardeningFix(),
 	Fail2banTestID:        fail2banFix(),
 	NginxTLSTestID:        nginxTLSFix(),
+	NginxHeadersTestID:    nginxHeadersFix(),
 	NginxRedirectTestID:   nginxRedirectFix(),
 }
