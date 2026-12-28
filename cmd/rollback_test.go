@@ -19,7 +19,7 @@ func revertRecordingFix(testID string, got *[]byte, err error) fix.Fix {
 		TestID:      testID,
 		Description: testID + " test fix",
 		Check:       func() (bool, error) { return false, nil },
-		Apply:       func() ([]byte, error) { return nil, nil },
+		Apply:       func(fix.Recorder) ([]byte, error) { return nil, nil },
 		Revert: func(revertData []byte) error {
 			*got = revertData
 			return err
@@ -35,7 +35,7 @@ func driftWarningFix(testID, warnMsg string, got *[]byte) fix.Fix {
 		TestID:      testID,
 		Description: testID + " test fix",
 		Check:       func() (bool, error) { return false, nil },
-		Apply:       func() ([]byte, error) { return nil, nil },
+		Apply:       func(fix.Recorder) ([]byte, error) { return nil, nil },
 		RevertWarn: func([]byte) (string, bool, error) {
 			return warnMsg, true, nil
 		},

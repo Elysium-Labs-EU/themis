@@ -49,7 +49,7 @@ func unsatisfiedFix(testID, description string, apply func() ([]byte, error)) fi
 		TestID:      testID,
 		Description: description,
 		Check:       func() (bool, error) { return false, nil },
-		Apply:       apply,
+		Apply:       func(fix.Recorder) ([]byte, error) { return apply() },
 		Revert:      func([]byte) error { return nil },
 	}
 }
@@ -188,7 +188,7 @@ func TestApplyContinuesPastAFailedFixToApplyTheRest(t *testing.T) {
 }
 
 // TestApplyRecordsPartialRevertDataOnError is the regression test for
-// issue #10: a Fix.Apply() that writes its target file and then fails at a
+// issue #10: a Fix.Apply(nil) that writes its target file and then fails at a
 // later step (e.g. a service reload) may return non-nil revertData
 // alongside the error. That revert data must still be recorded in
 // state.json — otherwise the write is real but themis has no way to know
@@ -235,7 +235,7 @@ func TestApplyRecordsPartialRevertDataOnError(t *testing.T) {
 }
 
 // TestApplyDoesNotRecordEntryWhenApplyFailsCleanly ensures the pre-existing
-// behavior is unchanged for a Fix.Apply() that fails without returning any
+// behavior is unchanged for a Fix.Apply(nil) that fails without returning any
 // revert data: nothing new happened, so nothing new should be recorded.
 func TestApplyDoesNotRecordEntryWhenApplyFailsCleanly(t *testing.T) {
 	statePath := filepath.Join(t.TempDir(), "state.json")
@@ -343,8 +343,11 @@ func TestApplyNothingToApplySkipsSave(t *testing.T) {
 			TestID:      "A-FIX",
 			Description: "already satisfied",
 			Check:       func() (bool, error) { return true, nil },
-			Apply:       func() ([]byte, error) { t.Fatal("Apply should not run for a satisfied fix"); return nil, nil },
-			Revert:      func([]byte) error { return nil },
+			Apply: func(fix.Recorder) ([]byte, error) {
+				t.Fatal("Apply should not run for a satisfied fix")
+				return nil, nil
+			},
+			Revert: func([]byte) error { return nil },
 		},
 	})
 
@@ -371,7 +374,7 @@ func trustAwareFix(gotCIDR *string) fix.Fix {
 		Description: "trust-aware test fix",
 		Check:       func() (bool, error) { return false, nil },
 		SetTrust:    func(cidr string) { *gotCIDR = cidr; called = true },
-		Apply: func() ([]byte, error) {
+		Apply: func(fix.Recorder) ([]byte, error) {
 			if !called {
 				return nil, errors.New("Apply ran without SetTrust having been called first")
 			}
@@ -591,9 +594,11 @@ func TestRecordRevertDataMerges(t *testing.T) {
 
 	var snap state.Snapshot
 	for _, data := range []string{`1`, `2`} {
-		if err := recordRevertData(&snap, testID, []byte(data)); err != nil {
-			t.Fatalf("recordRevertData: %v", err)
+		entries, err := withRevertData(snap.Entries, testID, []byte(data))
+		if err != nil {
+			t.Fatalf("withRevertData: %v", err)
 		}
+		snap.Entries = entries
 	}
 	if len(snap.Entries) != 1 || string(snap.Entries[0].RevertData) != "12" {
 		t.Errorf("entries = %+v", snap.Entries)

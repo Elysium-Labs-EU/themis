@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/Elysium-Labs-EU/themis/internal/nginx"
 )
 
 const sshdConfigPath = "/etc/ssh/sshd_config"
@@ -26,7 +28,7 @@ func sshPermitRootLoginFixWith(path string, reload func() error, homeDirs func()
 	f := sshDisableDirectiveFixAt("SSH-7408-ROOTLOGIN", "disable SSH root login (PermitRootLogin no)", path, reload, "PermitRootLogin")
 	f.LynisID = "SSH-7408"
 	applyDirective := f.Apply
-	f.Apply = func() ([]byte, error) {
+	f.Apply = func(record Recorder) ([]byte, error) {
 		ok, err := sshLockoutGuardOK(path, homeDirs, "PasswordAuthentication")
 		if err != nil {
 			return nil, err
@@ -34,7 +36,7 @@ func sshPermitRootLoginFixWith(path string, reload func() error, homeDirs func()
 		if !ok {
 			return nil, errors.New("refusing to disable SSH root login: no non-root account has a usable authorized_keys entry, and password authentication is (or will be) disabled — this would lock you out")
 		}
-		return applyDirective()
+		return applyDirective(record)
 	}
 	return f
 }
@@ -50,7 +52,7 @@ func sshPasswordAuthFixWith(path string, reload func() error, homeDirs func() ([
 	f := sshDisableDirectiveFixAt("SSH-7408-PASSWDAUTH", "disable SSH password authentication (PasswordAuthentication no)", path, reload, "PasswordAuthentication")
 	f.LynisID = "SSH-7408"
 	applyDirective := f.Apply
-	f.Apply = func() ([]byte, error) {
+	f.Apply = func(record Recorder) ([]byte, error) {
 		ok, err := sshLockoutGuardOK(path, homeDirs, "PermitRootLogin")
 		if err != nil {
 			return nil, err
@@ -58,7 +60,7 @@ func sshPasswordAuthFixWith(path string, reload func() error, homeDirs func() ([
 		if !ok {
 			return nil, errors.New("refusing to disable SSH password authentication: no non-root account has a usable authorized_keys entry, and root login is (or will be) disabled — this would lock you out")
 		}
-		return applyDirective()
+		return applyDirective(record)
 	}
 	return f
 }
@@ -281,7 +283,7 @@ func sshDisableDirectiveFixAt(testID, description, path string, reload func() er
 			}
 			return DirectiveValue(string(content), key) == value, nil
 		},
-		Apply: func() ([]byte, error) {
+		Apply: func(record Recorder) ([]byte, error) {
 			original, _, err := ReadFileOrEmpty(path)
 			if err != nil {
 				return nil, err
@@ -292,6 +294,13 @@ func sshDisableDirectiveFixAt(testID, description, path string, reload func() er
 				Original: nil, // only the edits are recorded
 			})
 			if err != nil {
+				return nil, err
+			}
+			pending, err := encodeSSHDRecord(sshdRecord{Changes: nginx.Stamp(changes, string(original)), Original: nil})
+			if err != nil {
+				return nil, err
+			}
+			if err := record(pending); err != nil {
 				return nil, err
 			}
 			if err := writeFile(path, []byte(updated), 0o600); err != nil {

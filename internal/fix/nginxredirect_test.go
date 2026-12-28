@@ -34,7 +34,7 @@ func TestNginxRedirectApplyAndRevert(t *testing.T) {
 
 	data := mustApply(t, fx, nil)
 	checkSatisfied(t, &fx, true)
-	if again, err := fx.Apply(); err != nil || again != nil {
+	if again, err := fx.Apply(noRecord); err != nil || again != nil {
 		t.Errorf("second Apply = %q, %v; want no change", again, err)
 	}
 	assertRevertWarn(t, fx, data, false)
@@ -53,7 +53,7 @@ func TestNginxRedirectHTTPOnlyUntouched(t *testing.T) {
 	f := newRedirectFake(t, site)
 	fx := f.redirectFix()
 	checkSatisfied(t, &fx, true)
-	if data, err := fx.Apply(); err != nil || data != nil {
+	if data, err := fx.Apply(noRecord); err != nil || data != nil {
 		t.Errorf("Apply = %q, %v; want no change", data, err)
 	}
 	assertContent(t, f.site, site)
@@ -70,7 +70,7 @@ func TestNginxRedirectWarnsBehindProxy(t *testing.T) {
 func TestNginxRedirectRejected(t *testing.T) {
 	f := newRedirectFake(t, redirectSite)
 	f.testErr = errors.New("emerg")
-	if data, err := f.redirectFix().Apply(); err == nil || data != nil {
+	if data, err := f.redirectFix().Apply(noRecord); err == nil || data != nil {
 		t.Errorf("Apply = %q, %v; want error and no rollback data", data, err)
 	}
 	assertContent(t, f.site, redirectSite)
@@ -175,7 +175,7 @@ func TestNginxRedirectPartialSkipped(t *testing.T) {
 	if got := fx.Skipped(); len(got) != 1 || !strings.Contains(got[0], "a.com") {
 		t.Errorf("Skipped = %q, want a.com", got)
 	}
-	if data, err := fx.Apply(); err != nil || data != nil {
+	if data, err := fx.Apply(noRecord); err != nil || data != nil {
 		t.Errorf("Apply = %q, %v; want no change", data, err)
 	}
 	assertContent(t, f.site, site)

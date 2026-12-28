@@ -34,8 +34,9 @@ type rewriter func(path, content string) (string, []nginx.Change, error)
 
 // rewriteNginxFiles rewrites each file, reloads nginx and returns the
 // rollback data. It returns no data when there is nothing to rewrite.
-func rewriteNginxFiles(paths []string, rewrite rewriter, run cmdRunner) ([]byte, error) {
+func rewriteNginxFiles(paths []string, rewrite rewriter, run cmdRunner, record Recorder) ([]byte, error) {
 	records := make([]nginxFile, 0, len(paths))
+	pending := make([]nginxFile, 0, len(paths))
 	swaps := make([]fileSwap, 0, len(paths))
 	for _, path := range paths {
 		original, existed, err := ReadFileOrEmpty(path)
@@ -50,6 +51,7 @@ func rewriteNginxFiles(paths []string, rewrite rewriter, run cmdRunner) ([]byte,
 			return nil, err
 		}
 		records = append(records, nginxFile{Path: path, Changes: changes})
+		pending = append(pending, nginxFile{Path: path, Changes: nginx.Stamp(changes, string(original))})
 		swaps = append(swaps, fileSwap{path: path, before: original, after: []byte(updated)})
 	}
 	if len(records) == 0 {
@@ -59,7 +61,17 @@ func rewriteNginxFiles(paths []string, rewrite rewriter, run cmdRunner) ([]byte,
 	if err != nil {
 		return nil, err
 	}
+	pendingData, err := encodeNginxFiles(pending)
+	if err != nil {
+		return nil, err
+	}
+	if err := record(pendingData); err != nil {
+		return nil, err
+	}
 	if err := swapNginxFiles(swaps, run); err != nil {
+		if errors.Is(err, errNotRestored) {
+			return pendingData, err
+		}
 		return nil, err // the previous files are back in place, so nothing to revert
 	}
 	if err := reloadNginx(run); err != nil {
@@ -67,6 +79,9 @@ func rewriteNginxFiles(paths []string, rewrite rewriter, run cmdRunner) ([]byte,
 	}
 	return data, nil
 }
+
+// errNotRestored means a rejected write could not be taken back.
+var errNotRestored = errors.New("previous files not restored")
 
 // swapNginxFiles writes each file's new content and tests the config. If a
 // write or `nginx -t` fails, the previous content is put back.
@@ -85,8 +100,12 @@ func swapNginxFiles(swaps []fileSwap, run cmdRunner) error {
 	if err == nil {
 		return nil
 	}
+	var restoreErr error
 	for _, s := range swaps[:written] {
-		err = errors.Join(err, writeFile(s.path, s.before, 0o644))
+		restoreErr = errors.Join(restoreErr, writeFile(s.path, s.before, 0o644))
+	}
+	if restoreErr != nil {
+		return fmt.Errorf("new nginx config rejected: %w: %w", errNotRestored, errors.Join(err, restoreErr))
 	}
 	return fmt.Errorf("new nginx config rejected, previous files restored: %w", err)
 }

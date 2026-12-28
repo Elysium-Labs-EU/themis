@@ -93,12 +93,12 @@ func TestNginxTLSApplyAndRevert(t *testing.T) {
 	fx := f.fix()
 	checkSatisfied(t, &fx, false)
 
-	data, err := fx.Apply()
+	data, err := fx.Apply(noRecord)
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
 	checkSatisfied(t, &fx, true)
-	if again, err := fx.Apply(); err != nil || again != nil {
+	if again, err := fx.Apply(noRecord); err != nil || again != nil {
 		t.Errorf("second Apply = %q, %v; want no change", again, err)
 	}
 	if _, detected, err := fx.RevertWarn(data); err != nil || detected {
@@ -117,7 +117,7 @@ func TestNginxTLSApplyAndRevert(t *testing.T) {
 func TestNginxTLSApplyRejected(t *testing.T) {
 	f := newFakeNginx(t)
 	f.testErr = errors.New("emerg")
-	data, err := f.fix().Apply()
+	data, err := f.fix().Apply(noRecord)
 	if err == nil || data != nil {
 		t.Fatalf("Apply = %q, %v; want an error and no revert data", data, err)
 	}
@@ -130,7 +130,7 @@ func TestNginxTLSApplyRejected(t *testing.T) {
 func TestNginxTLSReloadFailureIsRevertible(t *testing.T) {
 	f := newFakeNginx(t)
 	f.loadErr = errors.New("reload")
-	data, err := f.fix().Apply()
+	data, err := f.fix().Apply(noRecord)
 	if err == nil || data == nil {
 		t.Fatalf("Apply = %q, %v; want an error with revert data", data, err)
 	}
@@ -144,7 +144,7 @@ func TestNginxTLSReloadFailureIsRevertible(t *testing.T) {
 func TestNginxTLSRevertDrift(t *testing.T) {
 	f := newFakeNginx(t)
 	fx := f.fix()
-	data, err := fx.Apply()
+	data, err := fx.Apply(noRecord)
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
@@ -172,7 +172,7 @@ func TestNginxTLSHostStates(t *testing.T) {
 	if _, detected, err := broken.Warn(); err != nil || !detected {
 		t.Errorf("Warn = %v, %v; want detected", detected, err)
 	}
-	if _, err := broken.Apply(); err == nil {
+	if _, err := broken.Apply(noRecord); err == nil {
 		t.Error("Apply succeeded on an unreadable config")
 	}
 }
@@ -188,7 +188,7 @@ func TestNginxTLSSameFileTwice(t *testing.T) {
 	if err := os.WriteFile(f.main, []byte(main), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	data, err := nginxTLSFixWith(out, f.run).Apply()
+	data, err := nginxTLSFixWith(out, f.run).Apply(noRecord)
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
@@ -211,7 +211,7 @@ func TestNginxTLSSharedSnippetSkipped(t *testing.T) {
 	if _, detected, err := fx.Warn(); err != nil || !detected {
 		t.Errorf("Warn = %v, %v; want detected", detected, err)
 	}
-	if _, err := fx.Apply(); err == nil || !strings.Contains(err.Error(), "outside the http block") {
+	if _, err := fx.Apply(noRecord); err == nil || !strings.Contains(err.Error(), "outside the http block") {
 		t.Errorf("Apply = %v; want it to refuse a shared file", err)
 	}
 }
@@ -220,7 +220,7 @@ func TestNginxTLSSharedSnippetSkipped(t *testing.T) {
 func TestNginxTLSMergeKeepsOriginals(t *testing.T) {
 	f := newFakeNginx(t)
 	fx := f.fix()
-	first, err := fx.Apply()
+	first, err := fx.Apply(noRecord)
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
@@ -231,7 +231,7 @@ func TestNginxTLSMergeKeepsOriginals(t *testing.T) {
 	if err = os.WriteFile(f.site, append(got, "server { listen 444 ssl; ssl_protocols TLSv1; }\n"...), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	second, err := fx.Apply()
+	second, err := fx.Apply(noRecord)
 	if err != nil {
 		t.Fatalf("second Apply: %v", err)
 	}
@@ -266,7 +266,7 @@ func TestNginxTLSSharedThroughSymlinks(t *testing.T) {
 			"# configuration file " + a + ":\nssl_protocols TLSv1;\n\n" +
 			"# configuration file " + b + ":\nssl_protocols TLSv1;\n\n", nil
 	}
-	if _, err := nginxTLSFixWith(out, nil).Apply(); err == nil || !strings.Contains(err.Error(), "outside the http block") {
+	if _, err := nginxTLSFixWith(out, nil).Apply(noRecord); err == nil || !strings.Contains(err.Error(), "outside the http block") {
 		t.Errorf("Apply = %v; want it to refuse a shared file", err)
 	}
 }

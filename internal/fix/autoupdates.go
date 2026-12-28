@@ -12,9 +12,12 @@ type autoUpdatesState struct {
 	// BaseConfig is the content Apply added its directives to. It differs
 	// from PrevConfig when installing the package created the file. A
 	// state.json from before this field existed has none.
-	BaseConfig    []byte `json:"base_config,omitempty"`
-	WasInstalled  bool   `json:"was_installed"`
-	ConfigExisted bool   `json:"config_existed"`
+	BaseConfig []byte `json:"base_config,omitempty"`
+	// Installing is set in what Apply records before it installs the package,
+	// when BaseConfig is not known yet.
+	Installing    bool `json:"installing,omitempty"`
+	WasInstalled  bool `json:"was_installed"`
+	ConfigExisted bool `json:"config_existed"`
 }
 
 func autoUpdatesFix() Fix {
@@ -29,10 +32,12 @@ func autoUpdatesFixWith(path string, run cmdRunner, pkgInstalled pkgChecker) Fix
 		TestID:      "PKGS-7392",
 		Description: "enable unattended-upgrades for automatic security updates",
 		Check:       func() (bool, error) { return autoUpdatesCheck(path, pkgInstalled) },
-		Apply:       func() ([]byte, error) { return autoUpdatesApply(path, run, pkgInstalled) },
-		Merge:       keepRecorded,
-		RevertWarn:  func(data []byte) (string, bool, error) { return autoUpdatesRevertWarn(data, path) },
-		Revert:      func(data []byte) error { return autoUpdatesRevert(data, path, run) },
+		Apply:       func(record Recorder) ([]byte, error) { return autoUpdatesApply(path, run, pkgInstalled, record) },
+		Merge: func(recorded, latest []byte) ([]byte, error) {
+			return mergeState(recorded, latest, mergeAutoUpdatesState)
+		},
+		RevertWarn: func(data []byte) (string, bool, error) { return autoUpdatesRevertWarn(data, path) },
+		Revert:     func(data []byte) error { return autoUpdatesRevert(data, path, run) },
 	}
 }
 
@@ -57,13 +62,17 @@ func autoUpdatesCheck(path string, pkgInstalled pkgChecker) (bool, error) {
 //
 // The original config is read before the install, which may create the file.
 // Every failure after the install returns the revert state with the error.
-func autoUpdatesApply(path string, run cmdRunner, pkgInstalled pkgChecker) ([]byte, error) {
+func autoUpdatesApply(path string, run cmdRunner, pkgInstalled pkgChecker, record Recorder) ([]byte, error) {
 	original, existed, err := ReadFileOrEmpty(path)
 	if err != nil {
 		return nil, err
 	}
 	state := autoUpdatesState{WasInstalled: pkgInstalled("unattended-upgrades"), PrevConfig: original, ConfigExisted: existed}
 	if !state.WasInstalled {
+		state.Installing = true
+		if recordErr := record(autoUpdatesRevertData(state)); recordErr != nil {
+			return nil, recordErr
+		}
 		if installErr := run("apt-get", "install", "-y", "unattended-upgrades"); installErr != nil {
 			return nil, installErr
 		}
@@ -73,6 +82,14 @@ func autoUpdatesApply(path string, run cmdRunner, pkgInstalled pkgChecker) ([]by
 		return autoUpdatesRevertData(state), err
 	}
 	state.BaseConfig = base
+	state.Installing = false
+	if recordErr := record(autoUpdatesRevertData(state)); recordErr != nil {
+		// An install cannot be undone by not writing the config.
+		if state.WasInstalled {
+			return nil, recordErr
+		}
+		return autoUpdatesRevertData(state), recordErr
+	}
 	if writeErr := writeFile(path, []byte(buildAutoUpdatesConfig(string(base))), 0o644); writeErr != nil {
 		return autoUpdatesRevertData(state), writeErr
 	}
@@ -94,6 +111,16 @@ func autoUpdatesRevertData(state autoUpdatesState) []byte {
 	return data
 }
 
+// mergeAutoUpdatesState keeps the first recorded original. A record from an
+// apply that was killed during the install takes its base from the later one.
+// Pure — no I/O.
+func mergeAutoUpdatesState(recorded, latest autoUpdatesState) autoUpdatesState {
+	if recorded.Installing {
+		recorded.BaseConfig, recorded.Installing = latest.BaseConfig, latest.Installing
+	}
+	return recorded
+}
+
 // buildAutoUpdatesConfig renders the periodic directives onto original,
 // exactly as autoUpdatesApply writes them. Pure — no I/O — so RevertWarn
 // can recompute the content Apply wrote without re-reading the file.
@@ -109,6 +136,9 @@ func autoUpdatesRevertWarn(data []byte, path string) (string, bool, error) {
 	var state autoUpdatesState
 	if err := json.Unmarshal(data, &state); err != nil {
 		return "", false, fmt.Errorf("unmarshaling auto-updates revert state: %w", err)
+	}
+	if state.Installing && !state.ConfigExisted {
+		return "", false, nil // only the package can have created the file
 	}
 	base := state.BaseConfig
 	if base == nil {

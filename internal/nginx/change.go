@@ -2,6 +2,7 @@ package nginx
 
 import (
 	"cmp"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"regexp"
@@ -15,6 +16,23 @@ import (
 type Change struct {
 	Old string `json:"old"`
 	New string `json:"new"`
+	// Before is set while the write is pending, and identifies the content the
+	// change was made to. It stays set if apply was killed, when the file may
+	// still hold that content.
+	Before string `json:"before,omitempty"`
+}
+
+// Stamp sets Before on changes, which were made to content. Pure.
+func Stamp(changes []Change, content string) []Change {
+	out := slices.Clone(changes)
+	for i := range out {
+		out[i].Before = digest(content)
+	}
+	return out
+}
+
+func digest(content string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(content)))
 }
 
 // ErrChangeNotFound means the text of a Change is no longer in the file
@@ -51,12 +69,27 @@ func needsNewline(content string, at int) bool {
 // Undo reverses changes, latest first, and keeps the rest of content. Pure.
 func Undo(content string, changes []Change) (string, error) {
 	for _, c := range slices.Backward(changes) {
+		if c.Before != "" && neverWritten(content, c) {
+			continue
+		}
 		if c.New == "" || strings.Count(content, c.New) != 1 {
 			return "", ErrChangeNotFound
 		}
 		content = strings.Replace(content, c.New, c.Old, 1)
 	}
 	return content, nil
+}
+
+// neverWritten reports whether content holds nothing of a pending change. Either
+// the file is as it was when the change was recorded, or neither the text nor
+// any of its marks is there. Pure.
+func neverWritten(content string, c Change) bool {
+	if c.Before == digest(content) {
+		return true
+	}
+	marks := markPattern.FindAllString(c.New, -1)
+	return len(marks) > 0 && !strings.Contains(content, c.New) &&
+		!slices.ContainsFunc(marks, func(m string) bool { return strings.Contains(content, m) })
 }
 
 // applyEdits makes edits, which do not overlap, and returns the new content

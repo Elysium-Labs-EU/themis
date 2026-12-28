@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/Elysium-Labs-EU/themis/internal/binpath"
 )
@@ -40,11 +42,47 @@ func ReadFileOrEmpty(path string) (content []byte, existed bool, err error) {
 	return b, true, nil
 }
 
+// writeFile replaces path's content in one step, so that a killed or failed
+// write leaves the old content and never part of the new. An existing file
+// keeps its mode and owner, and a symlink keeps pointing at it. A new file
+// gets perm.
 func writeFile(path string, content []byte, perm os.FileMode) error {
-	if err := os.WriteFile(path, content, perm); err != nil {
+	if err := replaceFile(path, content, perm); err != nil {
 		return fmt.Errorf("writing %s: %w", path, err)
 	}
 	return nil
+}
+
+func replaceFile(path string, content []byte, perm os.FileMode) error {
+	target, err := filepath.EvalSymlinks(path)
+	if errors.Is(err, os.ErrNotExist) {
+		target = path
+	} else if err != nil {
+		return err
+	}
+	uid, gid := -1, -1 // leaves the owner of a new file as it is
+	info, err := os.Stat(target)
+	switch {
+	case err == nil:
+		perm = info.Mode().Perm()
+		if stat, ok := info.Sys().(*syscall.Stat_t); ok {
+			uid, gid = int(stat.Uid), int(stat.Gid)
+		}
+	case !errors.Is(err, os.ErrNotExist):
+		return err
+	}
+	// The leading dot keeps a leftover out of the config globs.
+	tmp, err := os.CreateTemp(filepath.Dir(target), "."+filepath.Base(target)+".themis-*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(tmp.Name()) }() // no-op once the rename succeeds
+	_, err = tmp.Write(content)
+	err = errors.Join(err, tmp.Chown(uid, gid), tmp.Chmod(perm), tmp.Sync(), tmp.Close())
+	if err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), target)
 }
 
 func removeFile(path string) error {

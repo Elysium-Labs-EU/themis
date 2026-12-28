@@ -24,7 +24,7 @@ func TestSSHDisableDirectiveFixAtLifecycle(t *testing.T) {
 		t.Fatal("expected Check to report unsatisfied before Apply")
 	}
 
-	revertData, err := f.Apply()
+	revertData, err := f.Apply(noRecord)
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
@@ -59,7 +59,7 @@ func TestSSHDisableDirectiveFixAtRevertKeepsPostApplyEdits(t *testing.T) {
 	}
 	f := sshDisableDirectiveFixAt("TEST-ID", "test fix", path, func() error { return nil }, "PermitRootLogin")
 
-	revertData, err := f.Apply()
+	revertData, err := f.Apply(noRecord)
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
@@ -109,7 +109,7 @@ func TestSSHDisableDirectiveFixAtIgnoresNarrowerMatchException(t *testing.T) {
 		t.Fatal("expected Check to report unsatisfied — the global default is still wide open")
 	}
 
-	if _, applyErr := f.Apply(); applyErr != nil {
+	if _, applyErr := f.Apply(noRecord); applyErr != nil {
 		t.Fatalf("Apply: %v", applyErr)
 	}
 
@@ -152,7 +152,7 @@ func TestSSHDisableDirectiveFixAtDoesNotDestroyMatchException(t *testing.T) {
 
 	// Belt-and-suspenders: even if Apply were invoked, it must not touch
 	// the admin override.
-	if _, applyErr := f.Apply(); applyErr != nil {
+	if _, applyErr := f.Apply(noRecord); applyErr != nil {
 		t.Fatalf("Apply: %v", applyErr)
 	}
 	updated, err := os.ReadFile(path)
@@ -215,7 +215,7 @@ func TestSSHDisableDirectiveFixAtMissingFile(t *testing.T) {
 		t.Fatal("expected unsatisfied when config file doesn't exist")
 	}
 
-	if _, err := f.Apply(); err != nil {
+	if _, err := f.Apply(noRecord); err != nil {
 		t.Fatalf("Apply should create the file: %v", err)
 	}
 	if _, err := os.Stat(path); err != nil {
@@ -411,7 +411,7 @@ func TestSSHPasswordAuthFixWithRefusesWithoutAuthorizedKeys(t *testing.T) {
 	noHomes := func() ([]string, error) { return []string{t.TempDir()}, nil }
 	f := sshPasswordAuthFixWith(path, func() error { return nil }, noHomes)
 
-	if _, err := f.Apply(); err == nil {
+	if _, err := f.Apply(noRecord); err == nil {
 		t.Fatal("expected Apply to refuse when no authorized_keys exist")
 	}
 
@@ -440,7 +440,7 @@ func TestSSHPasswordAuthFixWithAppliesWhenAuthorizedKeysPresent(t *testing.T) {
 	withHome := func() ([]string, error) { return []string{home}, nil }
 	f := sshPasswordAuthFixWith(path, func() error { return nil }, withHome)
 
-	if _, err := f.Apply(); err != nil {
+	if _, err := f.Apply(noRecord); err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
 
@@ -462,7 +462,7 @@ func TestSSHPasswordAuthFixWithPropagatesHomeDirsError(t *testing.T) {
 	failingHomes := func() ([]string, error) { return nil, boom }
 	f := sshPasswordAuthFixWith(path, func() error { return nil }, failingHomes)
 
-	if _, err := f.Apply(); !errors.Is(err, boom) {
+	if _, err := f.Apply(noRecord); !errors.Is(err, boom) {
 		t.Fatalf("expected Apply to propagate homeDirs error, got %v", err)
 	}
 }
@@ -479,7 +479,7 @@ func TestSSHPermitRootLoginFixWithRefusesWithoutAnyAuthorizedKeys(t *testing.T) 
 	noHomes := func() ([]string, error) { return []string{t.TempDir()}, nil }
 	f := sshPermitRootLoginFixWith(path, func() error { return nil }, noHomes)
 
-	if _, err := f.Apply(); err == nil {
+	if _, err := f.Apply(noRecord); err == nil {
 		t.Fatal("expected Apply to refuse when no authorized_keys exist anywhere")
 	}
 
@@ -508,7 +508,7 @@ func TestSSHPermitRootLoginFixWithAppliesWhenAuthorizedKeysPresent(t *testing.T)
 	withHome := func() ([]string, error) { return []string{home}, nil }
 	f := sshPermitRootLoginFixWith(path, func() error { return nil }, withHome)
 
-	if _, err := f.Apply(); err != nil {
+	if _, err := f.Apply(noRecord); err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
 
@@ -530,7 +530,7 @@ func TestSSHPermitRootLoginFixWithPropagatesHomeDirsError(t *testing.T) {
 	failingHomes := func() ([]string, error) { return nil, boom }
 	f := sshPermitRootLoginFixWith(path, func() error { return nil }, failingHomes)
 
-	if _, err := f.Apply(); !errors.Is(err, boom) {
+	if _, err := f.Apply(noRecord); !errors.Is(err, boom) {
 		t.Fatalf("expected Apply to propagate homeDirs error, got %v", err)
 	}
 }
@@ -554,7 +554,7 @@ func TestSSHPermitRootLoginFixWithRefusesRootOnlyKeyWhenPasswordAuthAlreadyDisab
 	rootOnly := func() ([]string, error) { return []string{"/root"}, nil }
 	f := sshPermitRootLoginFixWith(path, func() error { return nil }, rootOnly)
 
-	if _, err := f.Apply(); err == nil {
+	if _, err := f.Apply(noRecord); err == nil {
 		t.Fatal("expected Apply to refuse: disabling root login too would leave no way in")
 	}
 	satisfied, err := f.Check()
@@ -576,7 +576,7 @@ func TestSSHPasswordAuthFixWithRefusesRootOnlyKeyWhenRootLoginAlreadyDisabled(t 
 	rootOnly := func() ([]string, error) { return []string{"/root"}, nil }
 	f := sshPasswordAuthFixWith(path, func() error { return nil }, rootOnly)
 
-	if _, err := f.Apply(); err == nil {
+	if _, err := f.Apply(noRecord); err == nil {
 		t.Fatal("expected Apply to refuse: disabling password auth too would leave no way in")
 	}
 	satisfied, err := f.Check()
@@ -604,7 +604,7 @@ func TestSSHPermitRootLoginFixWithAppliesWhenNonRootKeyPresentAndPasswordAuthAlr
 	homes := func() ([]string, error) { return []string{"/root", nonRootHome}, nil }
 	f := sshPermitRootLoginFixWith(path, func() error { return nil }, homes)
 
-	if _, err := f.Apply(); err != nil {
+	if _, err := f.Apply(noRecord); err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
 	satisfied, err := f.Check()

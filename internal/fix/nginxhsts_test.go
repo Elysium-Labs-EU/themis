@@ -29,7 +29,7 @@ func TestNginxHSTSApplyAndRevert(t *testing.T) {
 
 	data := mustApply(t, fx, nil)
 	checkSatisfied(t, &fx, true)
-	if again, err := fx.Apply(); err != nil || again != nil {
+	if again, err := fx.Apply(noRecord); err != nil || again != nil {
 		t.Errorf("second Apply = %q, %v; want no change", again, err)
 	}
 	assertRevertWarn(t, fx, data, false)
@@ -44,7 +44,7 @@ func TestNginxHSTSNeedsRedirect(t *testing.T) {
 	f := newRedirectFake(t, redirectSite)
 	fx := f.hstsFix()
 	checkSatisfied(t, &fx, true)
-	if data, err := fx.Apply(); err != nil || data != nil {
+	if data, err := fx.Apply(noRecord); err != nil || data != nil {
 		t.Errorf("Apply = %q, %v; want no change", data, err)
 	}
 	mustApply(t, f.redirectFix(), nil)
@@ -54,7 +54,7 @@ func TestNginxHSTSNeedsRedirect(t *testing.T) {
 func TestNginxHSTSRejected(t *testing.T) {
 	f := newRedirectFake(t, hstsSite)
 	f.testErr = errors.New("emerg")
-	if data, err := f.hstsFix().Apply(); err == nil || data != nil {
+	if data, err := f.hstsFix().Apply(noRecord); err == nil || data != nil {
 		t.Errorf("Apply = %q, %v; want error and no rollback data", data, err)
 	}
 	assertContent(t, f.site, hstsSite)
@@ -161,7 +161,7 @@ func TestNginxHSTSUnreadableConfig(t *testing.T) {
 	if msg, detected, err := fx.Warn(); err != nil || !detected || !strings.Contains(msg, "emerg") {
 		t.Errorf("Warn = %q, %v, %v; want the nginx error", msg, detected, err)
 	}
-	if _, err := fx.Apply(); err == nil {
+	if _, err := fx.Apply(noRecord); err == nil {
 		t.Error("Apply succeeded on an unreadable config")
 	}
 	readable := newRedirectFake(t, hstsSite).hstsFix()

@@ -5,12 +5,6 @@ import (
 	"fmt"
 )
 
-// keepRecorded is the Merge of a fix whose first revert data holds the whole
-// original state, so a later Apply has nothing to add.
-func keepRecorded(recorded, _ []byte) ([]byte, error) {
-	return recorded, nil
-}
-
 // mergeState decodes both revert payloads, combines them with merge and
 // encodes the result. Pure — no I/O.
 func mergeState[T any](recorded, latest []byte, merge func(recorded, latest T) T) ([]byte, error) {
