@@ -3,6 +3,7 @@ package audit
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -11,12 +12,13 @@ import (
 // to any cmd package.
 type fakeSource struct {
 	name     string
+	err      error
 	findings []Finding
 }
 
 func (f fakeSource) Name() string { return f.name }
 
-func (f fakeSource) Run(context.Context) ([]Finding, error) { return f.findings, nil }
+func (f fakeSource) Run(context.Context) ([]Finding, error) { return f.findings, f.err }
 
 // withCleanRegistry saves and restores the process-wide registry so a
 // test can register sources without leaking them into other tests.
@@ -46,12 +48,39 @@ func TestSourceConstructedByNameFlowsThroughRun(t *testing.T) {
 		t.Fatalf("expected 1 enabled source, got %d", len(srcs))
 	}
 
-	findings, err := Run(context.Background(), srcs)
-	if err != nil {
-		t.Fatalf("Run: %v", err)
+	findings, failures := Run(context.Background(), srcs)
+	if len(failures) != 0 {
+		t.Fatalf("Run failures: %+v", failures)
 	}
 	if len(findings) != 1 || findings[0] != want {
 		t.Fatalf("expected the fake source's finding in Run output, got %+v", findings)
+	}
+}
+
+// One failing source must not cost the findings of the others.
+func TestRunContinuesPastAFailingSource(t *testing.T) {
+	boom := errors.New("boom")
+	findings, failures := Run(t.Context(), []Source{
+		fakeSource{name: "first", findings: []Finding{{TestID: "A"}}},
+		fakeSource{name: "broken", err: boom, findings: []Finding{{TestID: "PARTIAL"}}},
+		fakeSource{name: "last", findings: []Finding{{TestID: "B"}}},
+	})
+
+	if len(findings) != 2 || findings[0].TestID != "A" || findings[1].TestID != "B" {
+		t.Errorf("findings = %+v, want A and B", findings)
+	}
+	if len(failures) != 1 || failures[0].Source != "broken" || !errors.Is(failures[0].Err, boom) {
+		t.Errorf("failures = %+v, want broken: boom", failures)
+	}
+}
+
+func TestIncompleteErrorNamesEveryFailedSource(t *testing.T) {
+	if err := IncompleteError(nil); err != nil {
+		t.Errorf("no failures gave %v", err)
+	}
+	err := IncompleteError([]SourceFailure{{Source: "lynis"}, {Source: "openscap"}})
+	if err == nil || !strings.Contains(err.Error(), "lynis, openscap") {
+		t.Errorf("err = %v, want both sources named", err)
 	}
 }
 

@@ -71,10 +71,14 @@ type Report struct {
 	// that already ran doesn't read like just another never-applied
 	// suggestion.
 	Drift []Finding
+	// Unverified holds applied fixes a drift-capable source could not
+	// check (audit.Finding{Kind: "unverified"}). They are neither known to
+	// hold nor known to have drifted; Details says what to check by hand.
+	Unverified []Finding
 }
 
 // Hidden returns the findings that are not actionable.
-func (r Report) Hidden() []Finding {
+func (r *Report) Hidden() []Finding {
 	var hidden []Finding
 	for i := range r.Findings {
 		if !r.Findings[i].Actionable {
@@ -159,12 +163,16 @@ func Build(findings []audit.Finding, fixes []Fix) Report {
 	seen := make(map[string]int, len(findings))
 
 	for i, f := range findings {
-		// Drift findings come from an internal, trusted source
-		// (internal/osquery), not the external audit sources the
+		// Drift and unverified findings come from an internal, trusted
+		// source (internal/osquery), not the external audit sources the
 		// trustworthiness check guards against, and carry their own
 		// shape — route them out before validation.
-		if f.Kind == "drift" {
+		switch f.Kind {
+		case "drift":
 			report.Drift = append(report.Drift, driftFinding(&f))
+			continue
+		case "unverified":
+			report.Unverified = append(report.Unverified, driftFinding(&f))
 			continue
 		}
 
@@ -188,8 +196,8 @@ func Build(findings []audit.Finding, fixes []Fix) Report {
 	return report
 }
 
-// driftFinding converts an internally-trusted drift audit.Finding into its
-// report Finding — always actionable, single-sourced. Pure — no I/O.
+// driftFinding converts an internally-trusted drift or unverified
+// audit.Finding into its report Finding — always actionable, single-sourced. Pure — no I/O.
 func driftFinding(f *audit.Finding) Finding {
 	return Finding{
 		TestID:      f.TestID,

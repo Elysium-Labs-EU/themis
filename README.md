@@ -65,7 +65,7 @@ sudo themis apply      # fix
 
 Detecting and fixing stay separate.
 
-Sources produce findings. Each source runs and reports; `themis check` merges them into one report grouped by source.
+Sources produce findings. Each source runs and reports; `themis check` merges them into one report grouped by source. A source that fails does not stop the others: the report lists it as incomplete and the command exits 1.
 
 | Source | Reports | Requires |
 |--------|---------|----------|
@@ -136,7 +136,11 @@ The backend is chosen per host: a systemd timer, a launchd agent on macOS, or a 
 
 ## Drift detection
 
-Config a fix touched can drift back out of compliance between apply runs, someone edits it back, a package resets it, a service stops. `themis check` re-verifies every fix a prior apply confirmed, independently, via [osquery](https://osquery.io/) system tables. A fix that no longer holds is reported as drift, in its own section ahead of fresh findings, and under `"drift"` in `themis api check`.
+Config a fix touched can drift back out of compliance between apply runs, someone edits it back, a package resets it, a service stops. `themis check` re-verifies every fix a prior apply confirmed, independently of the code that applied it. Most checks query [osquery](https://osquery.io/) system tables. The SSH checks ask sshd for its effective config with `sshd -T`, so a setting turned back on in an included file is found. A fix that no longer holds is reported as drift, in its own section ahead of fresh findings, and under `"drift"` in `themis api check`.
+
+A fix that cannot be checked, for example because sshd rejects its own config, is listed as not verified with the reason, and under `"unverified"` in the JSON. It is never counted as satisfied.
+
+For fail2ban, only the service is checked for drift. A disabled sshd jail or a changed `banaction` in `jail.local` is not reported as drift. The native source reports both as a `THEMIS-FAIL2BAN` finding.
 
 Drift detection is optional and self-skipping. With no osqueryi and no prior apply state at `/var/lib/themis/state.json`, `themis check` runs as before, no error, no drift section. Covered fixes and the query mapping live in `internal/osquery/checks.go`.
 

@@ -111,6 +111,19 @@ func TestBuildDedupesFindingsReportedByMultipleSources(t *testing.T) {
 	}
 }
 
+func TestBuildRoutesUnverifiedFindingsSeparately(t *testing.T) {
+	report := Build([]audit.Finding{
+		{TestID: "SSH-7408-ROOTLOGIN", Kind: "unverified", Description: "could not verify", Details: "sshd -T failed", Source: "osquery"},
+	}, nil)
+
+	if len(report.Findings) != 0 || len(report.Drift) != 0 {
+		t.Errorf("unverified finding leaked: findings %+v, drift %+v", report.Findings, report.Drift)
+	}
+	if len(report.Unverified) != 1 || report.Unverified[0].Details != "sshd -T failed" {
+		t.Errorf("Unverified = %+v, want the finding with its details", report.Unverified)
+	}
+}
+
 func TestBuildRoutesDriftFindingsSeparatelyFromGenericFindings(t *testing.T) {
 	findings := []audit.Finding{
 		{TestID: "THEMIS-FAIL2BAN", Kind: "drift", Description: "fail2ban stopped running", Details: "applied 2026-01-01T00:00:00Z, no longer satisfied", Source: "osquery"},

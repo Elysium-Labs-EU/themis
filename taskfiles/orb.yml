@@ -12,7 +12,7 @@ tasks:
       - orb run -m {{.ORB_MACHINE}} bash -lc "export PATH=/usr/local/go/bin:\$PATH; cd {{.ROOT_DIR}} && go test ./... -race -count=2"
 
   test-integration:
-    desc: 'Run the FULL integration suite (incl host-mutating fix tests) as root on OrbStack (install lynis first: task orb:lynis-install)'
+    desc: 'Run the FULL integration suite (incl host-mutating fix tests) as root on OrbStack (first: task orb:lynis-install and orb:osquery-install)'
     cmds:
       - orb run -m {{.ORB_MACHINE}} -u root bash -lc "export PATH=/usr/local/go/bin:\$PATH; export THEMIS_INTEGRATION_MUTATE=1; cd {{.ROOT_DIR}} && go test ./... -tags integration -v -count=1"
 
@@ -38,6 +38,11 @@ tasks:
     desc: Install lynis on the orb debian VM (one-time setup)
     cmds:
       - ssh orb "sudo apt-get update && sudo apt-get install -y lynis"
+
+  osquery-install:
+    desc: Install the pinned osquery on the orb debian VM (one-time setup)
+    cmds:
+      - orb run -m {{.ORB_MACHINE}} -u root bash {{.ROOT_DIR}}/scripts/install-osquery.sh
 
   shell:
     desc: SSH into the orb debian VM

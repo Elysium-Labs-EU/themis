@@ -5,48 +5,17 @@ import (
 	"testing"
 )
 
-func findCheck(t *testing.T, testID string) DriftCheck {
-	t.Helper()
-	for _, c := range Checks {
-		if c.TestID == testID {
-			return c
-		}
-	}
-	t.Fatalf("no DriftCheck registered for %s", testID)
-	return DriftCheck{}
-}
+func TestSSHDValueReadsTheKeywordOnly(t *testing.T) {
+	effective := "port 22\npermitrootlogin without-password\npasswordauthentication no\n"
 
-func TestSSHRootLoginSatisfiedWhenDenied(t *testing.T) {
-	c := findCheck(t, "SSH-7408-ROOTLOGIN")
-	if !c.Satisfied([]Row{{"value": "no"}}) {
-		t.Error("expected PermitRootLogin=no to satisfy the check")
+	if v, found := sshdValue(effective, "permitrootlogin"); !found || v != "without-password" {
+		t.Errorf("permitrootlogin = %q, %v", v, found)
 	}
-	if !c.Satisfied([]Row{{"value": "No"}}) {
-		t.Error("expected a case-insensitive match to satisfy the check")
+	if v, found := sshdValue(effective, "passwordauthentication"); !found || v != "no" {
+		t.Errorf("passwordauthentication = %q, %v", v, found)
 	}
-}
-
-func TestSSHRootLoginDriftedWhenReenabled(t *testing.T) {
-	c := findCheck(t, "SSH-7408-ROOTLOGIN")
-	if c.Satisfied([]Row{{"value": "yes"}}) {
-		t.Error("expected PermitRootLogin=yes to be reported as drifted")
-	}
-	if c.Satisfied(nil) {
-		t.Error("expected no sshd_config row at all to be reported as drifted")
-	}
-}
-
-func TestSSHPasswordAuthSatisfiedWhenDenied(t *testing.T) {
-	c := findCheck(t, "SSH-7408-PASSWDAUTH")
-	if !c.Satisfied([]Row{{"value": "no"}}) {
-		t.Error("expected PasswordAuthentication=no to satisfy the check")
-	}
-}
-
-func TestSSHPasswordAuthDriftedWhenReenabled(t *testing.T) {
-	c := findCheck(t, "SSH-7408-PASSWDAUTH")
-	if c.Satisfied([]Row{{"value": "yes"}}) {
-		t.Error("expected PasswordAuthentication=yes to be reported as drifted")
+	if v, found := sshdValue(effective, "permit"); found {
+		t.Errorf("a keyword prefix matched %q", v)
 	}
 }
 

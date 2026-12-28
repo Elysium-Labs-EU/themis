@@ -3,13 +3,13 @@ package cmd
 import (
 	"bytes"
 	"context"
-	"errors"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/Elysium-Labs-EU/themis/internal/checkreport"
-	"github.com/Elysium-Labs-EU/themis/internal/ui"
+	"github.com/Elysium-Labs-EU/themis/internal/config"
 )
 
 func TestPartitionFindings(t *testing.T) {
@@ -49,7 +49,7 @@ func TestPrintCheckReport(t *testing.T) {
 	}
 
 	buf := &bytes.Buffer{}
-	printCheckReport(buf, report, false)
+	printCheckReport(buf, &report, false)
 	out := buf.String()
 
 	for _, want := range []string{
@@ -79,7 +79,7 @@ func TestPrintCheckReportSplitsFindingsBySource(t *testing.T) {
 	}
 
 	buf := &bytes.Buffer{}
-	printCheckReport(buf, report, false)
+	printCheckReport(buf, &report, false)
 	out := buf.String()
 
 	lynisSection := strings.Index(out, "Lynis findings")
@@ -104,7 +104,7 @@ func TestPrintCheckReportShowAllHidesNothing(t *testing.T) {
 	}
 
 	buf := &bytes.Buffer{}
-	printCheckReport(buf, report, true)
+	printCheckReport(buf, &report, true)
 	if strings.Contains(buf.String(), "can't act on directly") {
 		t.Errorf("with --all nothing should be de-emphasized:\n%s", buf.String())
 	}
@@ -121,7 +121,7 @@ func TestPrintCheckReportShowsDriftAheadOfFindings(t *testing.T) {
 	}
 
 	buf := &bytes.Buffer{}
-	printCheckReport(buf, report, false)
+	printCheckReport(buf, &report, false)
 	out := buf.String()
 
 	for _, want := range []string{
@@ -148,7 +148,7 @@ func TestPrintCheckReportOmitsDriftSectionWhenEmpty(t *testing.T) {
 	}
 
 	buf := &bytes.Buffer{}
-	printCheckReport(buf, report, false)
+	printCheckReport(buf, &report, false)
 	if strings.Contains(buf.String(), "drifted") {
 		t.Errorf("expected no drift section when Report.Drift is empty:\n%s", buf.String())
 	}
@@ -193,10 +193,36 @@ func TestPrintDeemphasizedStripsControlChars(t *testing.T) {
 	}
 }
 
-func TestCheckCmdRunEErrorsWithoutLynisBinary(t *testing.T) {
+func TestPrintCheckReportShowsUnverifiedFixesWithTheReason(t *testing.T) {
+	report := checkreport.Report{
+		Unverified: []checkreport.Finding{
+			{TestID: "SSH-7408-ROOTLOGIN", Details: "running sshd -T: exit status 255\x1b[2J"},
+		},
+	}
+
+	buf := &bytes.Buffer{}
+	printCheckReport(buf, &report, false)
+	out := buf.String()
+
+	for _, want := range []string{"1 applied fix(es) could not be verified", "SSH-7408-ROOTLOGIN", "running sshd -T: exit status 255"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output missing %q\n---\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "drifted") || strings.ContainsRune(out, 0x1b) {
+		t.Errorf("unverified must not read as drift or carry control characters: %q", out)
+	}
+}
+
+// TestCheckCmdRunEReportsMissingLynisAndFails: a missing lynis no longer
+// hides the rest of the report, but the run still fails.
+func TestCheckCmdRunEReportsMissingLynisAndFails(t *testing.T) {
 	if _, err := exec.LookPath("lynis"); err == nil {
 		t.Skip("lynis is installed on this host; skipping the missing-binary path")
 	}
+
+	t.Setenv(config.EnvVar, filepath.Join(t.TempDir(), "unused-config.yaml"))
+	withStubbedChecks(t)
 
 	buf := &bytes.Buffer{}
 	checkCmd.SetOut(buf)
@@ -207,11 +233,14 @@ func TestCheckCmdRunEErrorsWithoutLynisBinary(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected an error when the lynis binary is missing")
 	}
-	var uerr *ui.UserError
-	if !errors.As(err, &uerr) {
-		t.Fatalf("expected a *ui.UserError in the chain, got %v", err)
+	if !strings.Contains(err.Error(), "lynis") {
+		t.Errorf("err = %v, want it to name lynis", err)
 	}
-	if uerr.Hint == "" {
-		t.Error("expected a hint pointing at how to install lynis")
+	out := buf.String()
+	// The hint is "install lynis ..." or, when not root, "sudo themis check".
+	for _, want := range []string{"1 audit source(s) failed", "Lynis", "run ", "audit reported"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output missing %q\n---\n%s", want, out)
+		}
 	}
 }
