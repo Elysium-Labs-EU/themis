@@ -19,6 +19,9 @@ type Fix struct {
 	Description string
 	// ApplyFlag is the `apply` flag the fix needs, empty for most.
 	ApplyFlag string
+	// Unverified is why the state of the fix could not be established, empty
+	// when it was. Such a fix is not Satisfied and is not applied.
+	Unverified string
 	// Skipped is what the fix cannot handle yet, each with the reason.
 	Skipped   []string
 	Satisfied bool

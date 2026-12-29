@@ -60,17 +60,6 @@ func sysctlsHold(rows []Row) bool {
 	return true
 }
 
-// sshdValue returns the value of keyword in effective, the output of
-// `sshd -T`, or found=false when it is not listed. Pure — no I/O.
-func sshdValue(effective, keyword string) (value string, found bool) {
-	for line := range strings.SplitSeq(effective, "\n") {
-		if k, v, ok := strings.Cut(strings.TrimSpace(line), " "); ok && strings.EqualFold(k, keyword) {
-			return v, true
-		}
-	}
-	return "", false
-}
-
 // fail2banActive reports whether systemd_units shows fail2ban.service in
 // the "active" state. Pure — no I/O.
 func fail2banActive(rows []Row) bool {

@@ -18,9 +18,3 @@ func TestQueryFailsAndInstalledIsFalseWhenOsqueryiMissing(t *testing.T) {
 		t.Fatalf("Query = %v, %v, want no rows and an error", rows, err)
 	}
 }
-
-func TestOneLineJoinsStderrLines(t *testing.T) {
-	if got := oneLine("line 4: bad\r\nterminating\n"); got != "line 4: bad; terminating" {
-		t.Errorf("oneLine = %q", got)
-	}
-}

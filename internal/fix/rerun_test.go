@@ -114,7 +114,7 @@ func (u *fakeUfw) status(string, ...string) (string, error) {
 }
 
 func (u *fakeUfw) fix(sshdPath string) Fix {
-	return firewallDefaultDenyFixWith(sshdPath, u.run, u.status, func(string) bool { return u.installed })
+	return firewallDefaultDenyFixWith(fakePorts(sshdPath), u.run, u.status, func(string) bool { return u.installed })
 }
 
 func TestFirewallRerunKeepsOriginal(t *testing.T) {
@@ -138,6 +138,7 @@ func TestFirewallRerunKeepsOriginal(t *testing.T) {
 
 func TestFirewallRerunStillRemovesInstalledUfw(t *testing.T) {
 	sshd := filepath.Join(t.TempDir(), "sshd_config")
+	seedFile(t, sshd, "Port 22\n")
 	u := &fakeUfw{}
 	f := u.fix(sshd)
 
@@ -157,7 +158,7 @@ func TestSSHRerunKeepsOriginal(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sshd_config")
 	original := "PermitRootLogin yes\n"
 	seedFile(t, path, original)
-	f := sshDisableDirectiveFixAt("T", "t", path, func() error { return nil }, "PermitRootLogin")
+	f := sshDisableDirectiveFixAt("T", "t", path, fakeSSHD(path), func() error { return nil }, "PermitRootLogin")
 
 	data := mustApply(t, f, nil)
 	seedFile(t, path, "PermitRootLogin yes\n"+readString(t, path))
@@ -174,7 +175,7 @@ func TestSSHRerunKeepsOriginal(t *testing.T) {
 func TestSSHRerunAfterReplacedFileLeavesItUnchanged(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sshd_config")
 	seedFile(t, path, "PermitRootLogin yes\n")
-	f := sshDisableDirectiveFixAt("T", "t", path, func() error { return nil }, "PermitRootLogin")
+	f := sshDisableDirectiveFixAt("T", "t", path, fakeSSHD(path), func() error { return nil }, "PermitRootLogin")
 
 	data := mustApply(t, f, nil)
 	seedFile(t, path, "PermitRootLogin yes\n")

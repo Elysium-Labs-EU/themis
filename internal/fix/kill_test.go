@@ -76,7 +76,7 @@ func fileState(path string) string {
 	return "content:" + string(content)
 }
 
-func sshKillHost(build func(path string, reload func() error, homes func() ([]string, error)) Fix) func(*testing.T) killHost {
+func sshKillHost(build func(path string, effective sshdReader, reload func() error, homes func() ([]string, error)) Fix) func(*testing.T) killHost {
 	return func(t *testing.T) killHost {
 		home := t.TempDir()
 		if err := os.Mkdir(filepath.Join(home, ".ssh"), 0o700); err != nil {
@@ -88,7 +88,7 @@ func sshKillHost(build func(path string, reload func() error, homes func() ([]st
 		return killHost{
 			fix: func(k *killer) Fix {
 				reload := k.run(func(string, ...string) error { return nil })
-				return build(path, func() error { return reload("reload") }, func() ([]string, error) { return []string{home}, nil })
+				return build(path, fakeSSHD(path), func() error { return reload("reload") }, func() ([]string, error) { return []string{home}, nil })
 			},
 			state: func() string { return fileState(path) },
 		}
@@ -117,7 +117,7 @@ var killHosts = map[string]func(*testing.T) killHost{
 		u := &fakeUfw{}
 		return killHost{
 			fix: func(k *killer) Fix {
-				return firewallDefaultDenyFixWith(sshd, k.run(u.run), u.status, func(string) bool { return u.installed })
+				return firewallDefaultDenyFixWith(fakePorts(sshd), k.run(u.run), u.status, func(string) bool { return u.installed })
 			},
 			state: func() string {
 				if !u.installed {
@@ -283,8 +283,8 @@ func TestKilledSecondSSHApplyCanBeRolledBack(t *testing.T) {
 		seedFile(t, path, "PermitRootLogin yes\n")
 		k := &killer{at: at}
 		reload := k.run(func(string, ...string) error { return nil })
-		first := sshDisableDirectiveFixAt("T", "t", path, func() error { return nil }, "PermitRootLogin")
-		second := sshDisableDirectiveFixAt("T", "t", path, func() error { return reload("reload") }, "PermitRootLogin")
+		first := sshDisableDirectiveFixAt("T", "t", path, fakeSSHD(path), func() error { return nil }, "PermitRootLogin")
+		second := sshDisableDirectiveFixAt("T", "t", path, fakeSSHD(path), func() error { return reload("reload") }, "PermitRootLogin")
 		const added = "PermitRootLogin without-password\n"
 
 		recorded, dead := killSecondApply(t, first, second, k, func() { seedFile(t, path, added+readString(t, path)) })
@@ -339,7 +339,7 @@ func TestKilledSecondFail2banApplyStillWarnsAboutAnEdit(t *testing.T) {
 func TestEditAfterAKillBeforeTheWriteStays(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sshd_config")
 	seedFile(t, path, "PermitRootLogin yes\n")
-	f := sshDisableDirectiveFixAt("T", "t", path, func() error { return nil }, "PermitRootLogin")
+	f := sshDisableDirectiveFixAt("T", "t", path, fakeSSHD(path), func() error { return nil }, "PermitRootLogin")
 	const edited = "PermitRootLogin yes\nX11Forwarding no\n"
 
 	pending, _ := killApply(t, f, &killer{at: 1}) // recorded, not yet written
@@ -384,7 +384,7 @@ var installedHosts = map[string]func(*testing.T) killHost{
 		u := &fakeUfw{installed: true, active: true, incoming: "allow"}
 		return killHost{
 			fix: func(k *killer) Fix {
-				return firewallDefaultDenyFixWith(sshd, k.run(u.run), u.status, func(string) bool { return u.installed })
+				return firewallDefaultDenyFixWith(fakePorts(sshd), k.run(u.run), u.status, func(string) bool { return u.installed })
 			},
 			state: func() string { return fmt.Sprintf("%v %v %s %v", u.installed, u.active, u.incoming, u.ports) },
 		}
@@ -452,7 +452,7 @@ func TestKillBetweenNginxWritesCanBeRolledBack(t *testing.T) {
 func TestPendingChangeNeverWrittenDoesNotBlockRollback(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sshd_config")
 	seedFile(t, path, "PermitRootLogin yes\n")
-	f := sshDisableDirectiveFixAt("T", "t", path, func() error { return nil }, "PermitRootLogin")
+	f := sshDisableDirectiveFixAt("T", "t", path, fakeSSHD(path), func() error { return nil }, "PermitRootLogin")
 	pending, _ := killApply(t, f, &killer{at: 1})
 
 	// The operator removes the weak line, and apply runs again.

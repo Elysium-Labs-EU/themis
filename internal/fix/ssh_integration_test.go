@@ -1,0 +1,77 @@
+//go:build integration
+
+package fix
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/Elysium-Labs-EU/themis/internal/binpath"
+)
+
+// TestIntegrationSSHFixBeatsADropIn runs the SSH fixes against a temporary
+// config that a real sshd reads. It changes nothing outside its own directory.
+func TestIntegrationSSHFixBeatsADropIn(t *testing.T) {
+	key := newHostKey(t)
+
+	const main = "PasswordAuthentication no\nPermitRootLogin no\nMatch User deploy\n    PasswordAuthentication yes\n"
+	path, dropIn := seedDropIn(t, "HostKey "+key+"\n"+main, "PasswordAuthentication yes\nPermitRootLogin yes\nPort 2222\nListenAddress 127.0.0.1:2200\nListenAddress 127.0.0.1\n")
+	original, originalDropIn := readString(t, path), readString(t, dropIn)
+	effective := realSSHD(path)
+
+	for _, key := range []string{"PermitRootLogin", "PasswordAuthentication"} {
+		f := sshDisableDirectiveFixAt("T", "t", path, effective, noReload, key)
+		assertCheck(t, f, false)
+		data := mustApply(t, f, nil)
+		assertCheck(t, f, true)
+		if err := f.Revert(data); err != nil {
+			t.Fatalf("Revert: %v", err)
+		}
+		assertContent(t, path, original)
+	}
+	assertContent(t, dropIn, originalDropIn)
+
+	ports, err := sshListenPortsFrom(path, effective)
+	slices.Sort(ports)
+	if want := []string{"2200", "2222"}; err != nil || !slices.Equal(ports, want) {
+		t.Errorf("ports = %v, %v; want %v", ports, err, want)
+	}
+}
+
+// TestIntegrationSSHFixUndoesAnEditThatMatchAllBeats shows that the fix does
+// not claim success when a Match all block overrides the global value.
+func TestIntegrationSSHFixUndoesAnEditThatMatchAllBeats(t *testing.T) {
+	key := newHostKey(t)
+	path, _ := seedDropIn(t, "HostKey "+key+"\nPasswordAuthentication no\n", "Match all\n    PasswordAuthentication yes\n")
+	original := readString(t, path)
+	f := sshDisableDirectiveFixAt("T", "t", path, realSSHD(path), noReload, "PasswordAuthentication")
+
+	assertCheck(t, f, false)
+	data, err := f.Apply(func([]byte) error { return nil })
+	if err == nil || !strings.Contains(err.Error(), "Match all") || data != nil {
+		t.Errorf("Apply = %q, %v; want no rollback data and an error naming Match all", data, err)
+	}
+	assertContent(t, path, original)
+}
+
+func realSSHD(path string) sshdReader {
+	return func() (string, error) { return runCmdOutput("sshd", "-T", "-f", path) }
+}
+
+// newHostKey returns the path of a new host key. It skips the test without
+// root and sshd.
+func newHostKey(t *testing.T) string {
+	t.Helper()
+	if _, err := binpath.Resolve("sshd"); err != nil || os.Geteuid() != 0 {
+		if os.Getenv("THEMIS_INTEGRATION_REQUIRE") != "" { // CI sets this
+			t.Fatal("requires root and sshd")
+		}
+		t.Skip("requires root and sshd")
+	}
+	key := filepath.Join(t.TempDir(), "host_key")
+	mustRun(t, "ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key)
+	return key
+}

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/Elysium-Labs-EU/themis/internal/binpath"
+	"github.com/Elysium-Labs-EU/themis/internal/sshd"
 )
 
 // Integration tests here run the real osqueryi binary, because hand-written
@@ -70,12 +71,12 @@ func TestSysctlRowsFromRealOsqueryAreReadable(t *testing.T) {
 func TestSSHChecksReadRealSSHD(t *testing.T) {
 	requireRootAnd(t, "sshd")
 
-	effective, err := SSHDEffectiveConfig(t.Context())
+	effective, err := sshd.EffectiveConfig(t.Context())
 	if err != nil {
 		t.Fatalf("sshd is installed but cannot report its config: %v", err)
 	}
 	for _, c := range SSHChecks {
-		if _, found := sshdValue(effective, c.Keyword); !found {
+		if _, found := sshd.Value(effective, c.Keyword); !found {
 			t.Errorf("sshd -T does not list %s", c.Keyword)
 		}
 	}

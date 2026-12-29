@@ -2,9 +2,14 @@ package fix
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
+
+	"github.com/Elysium-Labs-EU/themis/internal/binpath"
+	"github.com/Elysium-Labs-EU/themis/internal/sshd"
 )
 
 type firewallState struct {
@@ -26,19 +31,23 @@ func mergeFirewallState(recorded, latest firewallState) firewallState {
 }
 
 func firewallDefaultDenyFix() Fix {
-	return firewallDefaultDenyFixWith(sshdConfigPath, runCmd, runCmdOutput, packageInstalled)
+	return firewallDefaultDenyFixWith(sshdListenPorts, runCmd, runCmdOutput, packageInstalled)
 }
 
 // firewallDefaultDenyFixWith builds the FIRE-4590 fix with effect seams
 // parameterized, so Check/Apply/Revert are unit-testable with fake ufw
 // runners instead of touching the real firewall.
-func firewallDefaultDenyFixWith(sshdPath string, run cmdRunner, outRun outputRunner, pkgInstalled pkgChecker) Fix {
+func firewallDefaultDenyFixWith(sshPorts portsReader, run cmdRunner, outRun outputRunner, pkgInstalled pkgChecker) Fix {
 	return Fix{
 		TestID:      "FIRE-4590",
 		Description: "enable ufw with a default-deny incoming policy while preserving SSH access",
-		Check:       func() (bool, error) { return firewallCheck(sshdPath, outRun) },
+		Check:       func() (bool, error) { return firewallCheck(sshPorts, outRun) },
 		Apply: func(record Recorder) ([]byte, error) {
-			return firewallApply(sshdPath, run, outRun, pkgInstalled, record)
+			ports, err := sshPorts()
+			if err != nil {
+				return nil, err
+			}
+			return firewallApply(ports, run, outRun, pkgInstalled, record)
 		},
 		Merge: func(recorded, latest []byte) ([]byte, error) {
 			return mergeState(recorded, latest, mergeFirewallState)
@@ -49,12 +58,16 @@ func firewallDefaultDenyFixWith(sshdPath string, run cmdRunner, outRun outputRun
 
 // firewallCheck reports whether ufw is active with a default-deny incoming
 // policy AND an allow rule for every port sshd is configured to listen on,
-// reading `ufw status verbose` via the injected runner and sshd_config from
-// sshdPath. Requiring the SSH allow rule (not just default-deny) matters
+// reading `ufw status verbose` via the injected runner and the ports from
+// sshPorts. Requiring the SSH allow rule (not just default-deny) matters
 // because a box that is already active+deny-incoming with no SSH rule is
 // exactly the locked-out state issue #18 describes — Check must not report
 // that as "satisfied".
-func firewallCheck(sshdPath string, outRun outputRunner) (bool, error) {
+func firewallCheck(sshPorts portsReader, outRun outputRunner) (bool, error) {
+	ports, err := sshPorts() // first: without the ports, Apply must not run
+	if err != nil {
+		return false, err
+	}
 	out, err := outRun("ufw", "status", "verbose")
 	if err != nil {
 		return false, nil //nolint:nilerr // ufw not installed/runnable means the check is simply unsatisfied
@@ -62,11 +75,7 @@ func firewallCheck(sshdPath string, outRun outputRunner) (bool, error) {
 	if !strings.Contains(out, "Status: active") || parseDefaultIncoming(out) != "deny" {
 		return false, nil
 	}
-	content, _, err := ReadFileOrEmpty(sshdPath)
-	if err != nil {
-		return false, err
-	}
-	for _, port := range sshAllowPorts(string(content)) {
+	for _, port := range ports {
 		if !ufwAllowsPort(out, port) {
 			return false, nil
 		}
@@ -84,7 +93,7 @@ func firewallCheck(sshdPath string, outRun outputRunner) (bool, error) {
 // way back in short of console/IPMI access (issue #18). Only ports that
 // weren't already allowed are recorded in AllowedPorts, so Revert removes
 // exactly what this Apply added rather than a rule that predates themis.
-func firewallApply(sshdPath string, run cmdRunner, outRun outputRunner, pkgInstalled pkgChecker, record Recorder) ([]byte, error) {
+func firewallApply(sshPorts []string, run cmdRunner, outRun outputRunner, pkgInstalled pkgChecker, record Recorder) ([]byte, error) {
 	wasInstalled := pkgInstalled("ufw")
 	state := firewallState{WasInstalled: wasInstalled}
 	if !wasInstalled {
@@ -99,12 +108,8 @@ func firewallApply(sshdPath string, run cmdRunner, outRun outputRunner, pkgInsta
 	state.WasActive = strings.Contains(out, "Status: active")
 	state.PrevDefaultIncoming = parseDefaultIncoming(out)
 
-	content, _, readErr := ReadFileOrEmpty(sshdPath)
-	if readErr != nil {
-		return firewallRevertData(state), readErr
-	}
 	var missing []string
-	for _, port := range sshAllowPorts(string(content)) {
+	for _, port := range sshPorts {
 		if !ufwAllowsPort(out, port) {
 			missing = append(missing, port) // one already allowed is not ours to revert
 		}
@@ -179,27 +184,33 @@ func firewallRevert(data []byte, run cmdRunner) error {
 	return nil
 }
 
-// sshAllowPorts returns the port(s) ufw must allow before a default-deny
-// incoming policy is enabled, derived from sshd's own configured "Port"
-// directive(s) in sshdConfig content. Unlike PermitRootLogin/
-// PasswordAuthentication (single-value directives where DirectiveValue
-// resolves to the last match), sshd treats every uncommented "Port" line as
-// an additional listener, so all of them are collected rather than just the
-// last. Defaults to "22" — sshd's own built-in default — when no Port
-// directive is set, which is what keeps a stock Debian/Ubuntu box reachable
-// after FIRE-4590 applies (issue #18). Pure — no I/O.
-func sshAllowPorts(sshdConfig string) []string {
-	var ports []string
-	for line := range strings.SplitSeq(sshdConfig, "\n") {
-		fields := strings.Fields(strings.TrimSpace(line))
-		if len(fields) >= 2 && strings.EqualFold(fields[0], "Port") {
-			ports = append(ports, fields[1])
+// portsReader returns the port(s) ufw must allow before a default-deny
+// incoming policy is enabled. Tests inject a fake.
+type portsReader func() ([]string, error)
+
+func sshdListenPorts() ([]string, error) { return sshListenPortsFrom(sshdConfigPath, readSSHD) }
+
+// sshListenPortsFrom returns the port(s) sshd is configured to listen on. A
+// host with neither sshd nor a config at configPath gets sshd's default, 22:
+// the rule does no harm there, and keeps the host reachable when sshd is
+// installed later. Any other failure is an error, because a wrong guess locks
+// the operator out. A config without sshd may belong to one that is installed
+// outside the trusted dirs.
+func sshListenPortsFrom(configPath string, effective sshdReader) ([]string, error) {
+	config, err := effective()
+	if errors.Is(err, binpath.ErrNotFound) {
+		if _, statErr := os.Stat(configPath); errors.Is(statErr, os.ErrNotExist) {
+			return []string{"22"}, nil
 		}
 	}
-	if len(ports) == 0 {
-		return []string{"22"}
+	if err != nil {
+		return nil, err
 	}
-	return ports
+	ports, err := sshd.ListenPorts(config)
+	if err != nil {
+		return nil, fmt.Errorf("finding the ports sshd listens on: %w", err)
+	}
+	return ports, nil
 }
 
 // ufwAllowsPort reports whether `ufw status verbose` output already shows an

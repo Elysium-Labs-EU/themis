@@ -14,9 +14,12 @@
 package binpath
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 )
@@ -61,6 +64,30 @@ func Environ(base []string) []string {
 		env = append(env, kv)
 	}
 	return append(env, "PATH="+SanitizedPath)
+}
+
+// Output runs name from TrustedDirs with a sanitized $PATH and returns its
+// stdout. The error of a command that fails carries its stderr on one line.
+func Output(ctx context.Context, name string, args ...string) ([]byte, error) {
+	bin, err := Resolve(name)
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.CommandContext(ctx, bin, args...) //nolint:gosec // bin resolved from the trusted-dir allowlist; callers pass fixed args
+	cmd.Env = Environ(os.Environ())
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return nil, fmt.Errorf("%w: %s", err, oneLine(stderr.String()))
+	}
+	return stdout.Bytes(), nil
+}
+
+// oneLine joins the lines of a command's stderr, so the text stays readable
+// in a report. Pure — no I/O.
+func oneLine(s string) string {
+	return strings.Join(strings.FieldsFunc(s, func(r rune) bool { return r == '\n' || r == '\r' }), "; ")
 }
 
 // resolveIn does the actual search, with dirs/exists parameterized so

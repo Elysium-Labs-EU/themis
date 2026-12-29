@@ -76,6 +76,10 @@ Sources produce findings. Each source runs and reports; `themis check` merges th
 
 Fixes remediate findings. A fix maps to a finding's test ID, detects whether it is already satisfied, applies idempotently, and records rollback data. `themis plan` shows what would run, `themis apply` runs it. A source can surface an issue before any fix targets it, and a fix works no matter which source flagged it.
 
+The SSH and firewall fixes ask sshd for its effective config with `sshd -T`, so files that `sshd_config` includes count. An SSH fix writes its line at the top of `sshd_config`, where it wins from every included file, and leaves those files unchanged.
+
+A fix whose state cannot be checked, for example because sshd rejects its own config or themis does not run as root, is shown as not verified with the reason. `themis apply` leaves it alone, applies the others, and exits 1. In `themis api check` the reason is in `unverified_reason`.
+
 ## Configuration
 
 With no config file, the default audit runs Lynis, native checks, and osquery drift detection, with OpenSCAP off. A config file changes those defaults per host.
