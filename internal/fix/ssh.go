@@ -2,6 +2,7 @@ package fix
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -9,12 +10,35 @@ import (
 	"strings"
 
 	"github.com/Elysium-Labs-EU/themis/internal/nginx"
+	"github.com/Elysium-Labs-EU/themis/internal/sshd"
 )
 
 const sshdConfigPath = "/etc/ssh/sshd_config"
 
+// sshdReader returns sshd's effective config, as sshd.EffectiveConfig does.
+// Tests inject a fake.
+type sshdReader func() (string, error)
+
+func readSSHD() (string, error) {
+	effective, err := sshd.EffectiveConfig(context.Background())
+	if err != nil {
+		return "", fmt.Errorf("%w; run `sshd -T` as root to check", err)
+	}
+	return effective, nil
+}
+
+// sshdDisabled reports whether key is "no" in effective, the output of
+// `sshd -T`. A key that is not listed is an error, never a verdict. Pure.
+func sshdDisabled(effective, key string) (bool, error) {
+	value, found := sshd.Value(effective, key)
+	if !found {
+		return false, fmt.Errorf("`sshd -T` does not list %s", key)
+	}
+	return strings.EqualFold(value, "no"), nil
+}
+
 func sshPermitRootLoginFix() Fix {
-	return sshPermitRootLoginFixWith(sshdConfigPath, reloadSSHD, systemHomeDirectories)
+	return sshPermitRootLoginFixWith(sshdConfigPath, readSSHD, reloadSSHD, systemHomeDirectories)
 }
 
 // sshPermitRootLoginFixWith builds the SSH-7408-ROOTLOGIN fix with path,
@@ -24,12 +48,12 @@ func sshPermitRootLoginFix() Fix {
 // root login with no usable key left anywhere would lock out a
 // root-key-only host, since PermitRootLogin no blocks root SSH access
 // entirely, key or password.
-func sshPermitRootLoginFixWith(path string, reload func() error, homeDirs func() ([]string, error)) Fix {
-	f := sshDisableDirectiveFixAt("SSH-7408-ROOTLOGIN", "disable SSH root login (PermitRootLogin no)", path, reload, "PermitRootLogin")
+func sshPermitRootLoginFixWith(path string, effective sshdReader, reload func() error, homeDirs func() ([]string, error)) Fix {
+	f := sshDisableDirectiveFixAt("SSH-7408-ROOTLOGIN", "disable SSH root login (PermitRootLogin no)", path, effective, reload, "PermitRootLogin")
 	f.LynisID = "SSH-7408"
 	applyDirective := f.Apply
 	f.Apply = func(record Recorder) ([]byte, error) {
-		ok, err := sshLockoutGuardOK(path, homeDirs, "PasswordAuthentication")
+		ok, err := sshLockoutGuardOK(effective, homeDirs, "PasswordAuthentication")
 		if err != nil {
 			return nil, err
 		}
@@ -42,18 +66,18 @@ func sshPermitRootLoginFixWith(path string, reload func() error, homeDirs func()
 }
 
 func sshPasswordAuthFix() Fix {
-	return sshPasswordAuthFixWith(sshdConfigPath, reloadSSHD, systemHomeDirectories)
+	return sshPasswordAuthFixWith(sshdConfigPath, readSSHD, reloadSSHD, systemHomeDirectories)
 }
 
 // sshPasswordAuthFixWith builds the SSH-7408-PASSWDAUTH fix with path,
 // reload, and homeDirs parameterized for testability (mirrors
 // sshDisableDirectiveFixAt's rationale below).
-func sshPasswordAuthFixWith(path string, reload func() error, homeDirs func() ([]string, error)) Fix {
-	f := sshDisableDirectiveFixAt("SSH-7408-PASSWDAUTH", "disable SSH password authentication (PasswordAuthentication no)", path, reload, "PasswordAuthentication")
+func sshPasswordAuthFixWith(path string, effective sshdReader, reload func() error, homeDirs func() ([]string, error)) Fix {
+	f := sshDisableDirectiveFixAt("SSH-7408-PASSWDAUTH", "disable SSH password authentication (PasswordAuthentication no)", path, effective, reload, "PasswordAuthentication")
 	f.LynisID = "SSH-7408"
 	applyDirective := f.Apply
 	f.Apply = func(record Recorder) ([]byte, error) {
-		ok, err := sshLockoutGuardOK(path, homeDirs, "PermitRootLogin")
+		ok, err := sshLockoutGuardOK(effective, homeDirs, "PermitRootLogin")
 		if err != nil {
 			return nil, err
 		}
@@ -65,7 +89,7 @@ func sshPasswordAuthFixWith(path string, reload func() error, homeDirs func() ([
 	return f
 }
 
-// sshLockoutGuardOK reads the sshd config at path and resolves homeDirs,
+// sshLockoutGuardOK asks sshd for its effective config and resolves homeDirs,
 // then applies sshAuthorizedKeysGuard against otherDirective — the
 // SSH-7408 directive the calling fix does not itself manage. Both
 // sshPermitRootLoginFixWith and sshPasswordAuthFixWith call this from
@@ -74,8 +98,8 @@ func sshPasswordAuthFixWith(path string, reload func() error, homeDirs func() ([
 // applies every unsatisfied fix in one sequential pass, writing each
 // change to disk immediately, so whichever of the two runs second always
 // observes the first one's already-persisted directive (see F-015).
-func sshLockoutGuardOK(path string, homeDirs func() ([]string, error), otherDirective string) (bool, error) {
-	content, _, err := ReadFileOrEmpty(path)
+func sshLockoutGuardOK(effective sshdReader, homeDirs func() ([]string, error), otherDirective string) (bool, error) {
+	config, err := effective()
 	if err != nil {
 		return false, err
 	}
@@ -83,11 +107,11 @@ func sshLockoutGuardOK(path string, homeDirs func() ([]string, error), otherDire
 	if err != nil {
 		return false, fmt.Errorf("listing home directories: %w", err)
 	}
-	return sshAuthorizedKeysGuard(string(content), homes, otherDirective)
+	return sshAuthorizedKeysGuard(config, homes, otherDirective)
 }
 
 // sshAuthorizedKeysGuard reports whether it is safe to disable the SSH-
-// 7408 directive being guarded, given sshd_config's current content and
+// 7408 directive being guarded, given sshd's effective config and
 // the system's home directories. If otherDirective (the sibling SSH-7408
 // directive this fix does not manage) is already "no", root's own key
 // stops being a usable fallback — PermitRootLogin no blocks root SSH
@@ -97,11 +121,33 @@ func sshLockoutGuardOK(path string, homeDirs func() ([]string, error), otherDire
 // the sibling directive is still permissive, so any account's key
 // (including root's) is an adequate fallback, mirroring the simpler
 // single-fix guard.
-func sshAuthorizedKeysGuard(content string, homes []string, otherDirective string) (bool, error) {
-	if DirectiveValue(content, otherDirective) == "no" {
-		return nonRootAuthorizedKeysExist(homes)
+func sshAuthorizedKeysGuard(effective string, homes []string, otherDirective string) (bool, error) {
+	usable, err := fallbackHomes(effective, homes, otherDirective)
+	if err != nil {
+		return false, err
 	}
-	return authorizedKeysExist(homes)
+	return authorizedKeysExist(usable)
+}
+
+// fallbackHomes returns the homes whose keys still give a way in: all of
+// them, or without root's own ("/root", the path every homeDirs
+// implementation in this package guarantees is present — see
+// homeDirectoriesFrom) once otherDirective is "no" too. Pure — no I/O.
+func fallbackHomes(effective string, homes []string, otherDirective string) ([]string, error) {
+	otherDisabled, err := sshdDisabled(effective, otherDirective)
+	if err != nil {
+		return nil, err
+	}
+	if !otherDisabled {
+		return homes, nil
+	}
+	nonRoot := make([]string, 0, len(homes))
+	for _, h := range homes {
+		if h != "/root" {
+			nonRoot = append(nonRoot, h)
+		}
+	}
+	return nonRoot, nil
 }
 
 // authorizedKeyTypes lists the SSH public-key type identifiers OpenSSH
@@ -169,24 +215,6 @@ func authorizedKeysExist(homes []string) (bool, error) {
 	return false, nil
 }
 
-// nonRootAuthorizedKeysExist is authorizedKeysExist restricted to homes
-// other than root's own ("/root", the path every homeDirs implementation
-// in this package guarantees is present — see homeDirectoriesFrom). Once
-// both PermitRootLogin and PasswordAuthentication are "no", root's own
-// key stops being a usable login path at all (see sshAuthorizedKeysGuard),
-// so this is what determines whether a non-root pubkey login — with
-// sudo/su to root — is still possible.
-func nonRootAuthorizedKeysExist(homes []string) (bool, error) {
-	nonRoot := make([]string, 0, len(homes))
-	for _, h := range homes {
-		if h == "/root" {
-			continue
-		}
-		nonRoot = append(nonRoot, h)
-	}
-	return authorizedKeysExist(nonRoot)
-}
-
 // systemHomeDirectories reads /etc/passwd for the real system.
 func systemHomeDirectories() ([]string, error) {
 	return homeDirectoriesFrom("/etc/passwd")
@@ -245,71 +273,28 @@ func sshUnitName(listUnitFilesOutput string) string {
 	return "ssh"
 }
 
-// sshDisableDirectiveFixAt builds a Fix that sets key to "no" in the
-// sshd config at path, calling reload after every mutation. path and
-// reload are parameterized (rather than hardcoded) so the
-// Check/Apply/Revert logic is unit-testable against a temp file with a
-// no-op reload.
+// sshDisableDirectiveFixAt builds a Fix that sets key to "no" in the sshd
+// config at path, calling reload after every mutation. path, effective and
+// reload are parameterized so the Check/Apply/Revert logic is unit-testable
+// against a temp file with a fake sshd.
 //
-// Check/Apply only ever look at (and edit) the top-level/global scope of
-// the config — see directive.go's Match-block handling — so a
-// Match-scoped override of key is never misreported as "satisfied" nor
-// silently rewritten. Warn additionally surfaces when such an override
-// exists, so an operator relying on it is told a fix touching the same
-// directive's global default is about to run, mirroring the fail2ban
-// fix's Warn for "can't fully reason about this on its own" situations.
-func sshDisableDirectiveFixAt(testID, description, path string, reload func() error, key string) Fix {
+// Check asks sshd, so a file that sshd_config includes counts. Apply edits
+// path alone: its line goes above every Include, where it wins from them.
+//
+// Only the global scope is managed: Apply does not edit Match blocks (see
+// directive.go). Warn surfaces an override in path, so an operator relying on
+// it is told a fix touching the same directive's global default is about to
+// run. `sshd -T` applies `Match all`, which beats the global value: such an
+// override is not satisfied, and Apply undoes its edit and fails.
+func sshDisableDirectiveFixAt(testID, description, path string, effective sshdReader, reload func() error, key string) Fix {
 	const value = "no"
 	return Fix{
 		TestID:      testID,
 		Description: description,
-		Warn: func() (string, bool, error) {
-			content, _, err := ReadFileOrEmpty(path)
-			if err != nil {
-				return "", false, err
-			}
-			if !directiveInMatchBlock(string(content), key) {
-				return "", false, nil
-			}
-			return fmt.Sprintf(
-				"%s is also set inside a Match block in %s — themis only manages the global default and will not touch the Match-scoped override, but review it before proceeding to confirm it's still what you intend",
-				key, path,
-			), true, nil
-		},
-		Check: func() (bool, error) {
-			content, _, err := ReadFileOrEmpty(path)
-			if err != nil {
-				return false, err
-			}
-			return DirectiveValue(string(content), key) == value, nil
-		},
+		Warn:        func() (string, bool, error) { return sshdMatchWarn(path, key) },
+		Check:       func() (bool, error) { return sshdNowDisables(key, effective) },
 		Apply: func(record Recorder) ([]byte, error) {
-			original, _, err := ReadFileOrEmpty(path)
-			if err != nil {
-				return nil, err
-			}
-			updated, changes := disableDirective(string(original), key, value)
-			data, err := encodeSSHDRecord(sshdRecord{
-				Changes:  changes,
-				Original: nil, // only the edits are recorded
-			})
-			if err != nil {
-				return nil, err
-			}
-			pending, err := encodeSSHDRecord(sshdRecord{Changes: nginx.Stamp(changes, string(original)), Original: nil})
-			if err != nil {
-				return nil, err
-			}
-			if err := record(pending); err != nil {
-				return nil, err
-			}
-			if err := writeFile(path, []byte(updated), 0o600); err != nil {
-				return nil, err
-			}
-			if err := reload(); err != nil {
-				return data, err
-			}
-			return data, nil
+			return applySSHD(path, key, value, effective, reload, record)
 		},
 		Merge: mergeSSHDRecords,
 		RevertWarn: func(data []byte) (string, bool, error) {
@@ -319,4 +304,77 @@ func sshDisableDirectiveFixAt(testID, description, path string, reload func() er
 			return revertSSHD(path, data, key, value, reload)
 		},
 	}
+}
+
+// sshdMatchWarn reports whether the config at path sets key in a Match block.
+func sshdMatchWarn(path, key string) (message string, detected bool, err error) {
+	content, _, err := ReadFileOrEmpty(path)
+	if err != nil {
+		return "", false, err
+	}
+	if !directiveInMatchBlock(string(content), key) {
+		return "", false, nil
+	}
+	return fmt.Sprintf(
+		"%s is also set inside a Match block in %s — themis only manages the global default and will not touch the Match-scoped override, but review it before proceeding to confirm it's still what you intend",
+		key, path,
+	), true, nil
+}
+
+// applySSHD writes key's value to the config at path, checks that sshd picks
+// it up, and reloads sshd.
+func applySSHD(path, key, value string, effective sshdReader, reload func() error, record Recorder) ([]byte, error) {
+	original, existed, err := ReadFileOrEmpty(path)
+	if err != nil {
+		return nil, err
+	}
+	if !existed {
+		return nil, fmt.Errorf("%s does not exist", path)
+	}
+	updated, changes := disableDirective(string(original), key, value)
+	data, err := encodeSSHDRecord(sshdRecord{
+		Changes:  changes,
+		Original: nil, // only the edits are recorded
+	})
+	if err != nil {
+		return nil, err
+	}
+	pending, err := encodeSSHDRecord(sshdRecord{Changes: nginx.Stamp(changes, string(original)), Original: nil})
+	if err != nil {
+		return nil, err
+	}
+	if err := record(pending); err != nil {
+		return nil, err
+	}
+	if err := writeFile(path, []byte(updated), 0o600); err != nil {
+		return nil, err
+	}
+	if err := sshdPicksUp(key, effective); err != nil {
+		if undoErr := writeFile(path, original, 0o600); undoErr != nil {
+			return data, errors.Join(err, undoErr)
+		}
+		return nil, fmt.Errorf("%w; the edit to %s was undone", err, path)
+	}
+	if err := reload(); err != nil {
+		return data, err
+	}
+	return data, nil
+}
+
+// sshdPicksUp returns an error unless sshd now has key disabled.
+func sshdPicksUp(key string, effective sshdReader) error {
+	disabled, err := sshdNowDisables(key, effective)
+	if err == nil && !disabled {
+		err = fmt.Errorf("sshd does not use the new value of %s, a `Match all` block may override it", key)
+	}
+	return err
+}
+
+// sshdNowDisables asks sshd whether key is "no".
+func sshdNowDisables(key string, effective sshdReader) (bool, error) {
+	config, err := effective()
+	if err != nil {
+		return false, err
+	}
+	return sshdDisabled(config, key)
 }

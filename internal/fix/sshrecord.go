@@ -17,9 +17,11 @@ type sshdRecord struct {
 	Changes  []nginx.Change `json:"changes,omitempty"`
 }
 
-// disableDirective sets key to value in the global scope the way setDirective
-// does, and returns the changes it made. Every line it writes carries a mark,
-// so each change can be found again. Pure — no I/O.
+// disableDirective comments out every other global value of key, puts key with
+// value on top, and returns the changes it made. sshd uses the first value it
+// reads, so a line on top wins from every file that content includes. Every
+// line it writes carries a mark, so each change can be found again.
+// Pure — no I/O.
 func disableDirective(content, key, value string) (string, []nginx.Change) {
 	lines := strings.SplitAfter(content, "\n")
 	globalEnd := len(lines)
@@ -35,14 +37,9 @@ func disableDirective(content, key, value string) (string, []nginx.Change) {
 	}
 
 	var changes []nginx.Change
-	found := false
 	for i, line := range lines[:globalEnd] {
 		fields := strings.Fields(line)
-		if len(fields) < 2 || !strings.EqualFold(fields[0], key) {
-			continue
-		}
-		if fields[1] == value {
-			found = true
+		if len(fields) < 2 || !strings.EqualFold(fields[0], key) || fields[1] == value {
 			continue
 		}
 		body := strings.TrimRight(line, "\r\n")
@@ -51,20 +48,8 @@ func disableDirective(content, key, value string) (string, []nginx.Change) {
 		lines[i] = commented + line[len(body):]
 	}
 
-	head := strings.Join(lines[:globalEnd], "")
-	tail := strings.Join(lines[globalEnd:], "")
-	if found {
-		return head + tail, changes
-	}
-	block := "# Added by themis " + nextMark() + "\n" + key + " " + value
-	// Keep the file's trailing newline, or lack of one, so that removing one
-	// block never joins the lines around another.
-	if head == "" || strings.HasSuffix(head, "\n") {
-		block += "\n"
-	} else {
-		block = "\n" + block
-	}
-	return head + block + tail, append(changes, nginx.Change{New: block})
+	block := "# Added by themis " + nextMark() + "\n" + key + " " + value + "\n"
+	return block + strings.Join(lines, ""), append(changes, nginx.Change{New: block})
 }
 
 func encodeSSHDRecord(r sshdRecord) ([]byte, error) {

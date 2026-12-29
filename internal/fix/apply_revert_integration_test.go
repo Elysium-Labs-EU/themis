@@ -211,11 +211,10 @@ func TestFirewallDefaultDenyApplyRevertIntegration(t *testing.T) {
 	// Determine which port(s) this box's sshd is actually configured to
 	// listen on, the same way firewallApply does, so the assertion below
 	// checks the port that matters on this host rather than assuming 22.
-	sshdConfig, _, err := ReadFileOrEmpty(sshdConfigPath)
+	wantPorts, err := sshdListenPorts()
 	if err != nil {
-		t.Fatalf("reading %s: %v", sshdConfigPath, err)
+		t.Fatalf("finding sshd's ports: %v", err)
 	}
-	wantPorts := sshAllowPorts(string(sshdConfig))
 
 	revert := applyWithGuaranteedRevert(t, firewallDefaultDenyFix())
 

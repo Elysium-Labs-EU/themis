@@ -22,43 +22,6 @@ func TestParseDefaultIncoming(t *testing.T) {
 	}
 }
 
-func TestSSHAllowPorts(t *testing.T) {
-	cases := []struct {
-		name   string
-		config string
-		want   []string
-	}{
-		{"empty config defaults to 22", "", []string{"22"}},
-		{"no Port directive defaults to 22", "PermitRootLogin no\n", []string{"22"}},
-		{"single custom port", "Port 2222\n", []string{"2222"}},
-		{"commented out Port defaults to 22", "#Port 2222\n", []string{"22"}},
-		{"case-insensitive directive name", "port 2222\n", []string{"2222"}},
-		{
-			"multiple Port lines are cumulative, not last-wins",
-			"Port 22\nPort 2222\n",
-			[]string{"22", "2222"},
-		},
-		{
-			"inline comment after value doesn't break parsing",
-			"Port 22 # primary\n",
-			[]string{"22"},
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got := sshAllowPorts(tc.config)
-			if len(got) != len(tc.want) {
-				t.Fatalf("sshAllowPorts(%q) = %v, want %v", tc.config, got, tc.want)
-			}
-			for i := range got {
-				if got[i] != tc.want[i] {
-					t.Fatalf("sshAllowPorts(%q) = %v, want %v", tc.config, got, tc.want)
-				}
-			}
-		})
-	}
-}
-
 func TestUfwAllowsPort(t *testing.T) {
 	cases := []struct {
 		name   string

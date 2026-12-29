@@ -10,9 +10,22 @@ type apiFix struct {
 	TestID      string `json:"test_id"`
 	Description string `json:"description"`
 	// ApplyFlag is the `apply` flag the fix needs, if any.
-	ApplyFlag string   `json:"apply_flag,omitempty"`
-	Skipped   []string `json:"skipped,omitempty"`
-	Satisfied bool     `json:"satisfied"`
+	ApplyFlag string `json:"apply_flag,omitempty"`
+	// UnverifiedReason is why the fix could not be checked, if it could not.
+	UnverifiedReason string   `json:"unverified_reason,omitempty"`
+	Skipped          []string `json:"skipped,omitempty"`
+	Satisfied        bool     `json:"satisfied"`
+}
+
+func newAPIFix(f *checkreport.Fix) apiFix {
+	return apiFix{
+		TestID:           f.TestID,
+		Description:      f.Description,
+		Satisfied:        f.Satisfied,
+		Skipped:          f.Skipped,
+		ApplyFlag:        f.ApplyFlag,
+		UnverifiedReason: f.Unverified,
+	}
 }
 
 type apiFinding struct {
@@ -79,6 +92,9 @@ Output schema (stdout, JSON):
       -- themis fixes whose tracked test ID was not reported by any audit
          source this run; not native-specific — a Lynis-tracked fix lands
          here just as readily when Lynis's own scan found nothing wrong
+      -- in both fix lists, "unverified_reason" (string) is present when the
+         state of the fix could not be checked; "satisfied" is then false and
+         apply leaves the fix alone
     ],
     "drift": [
       { "test_id": string, "description": string, "details": string }
@@ -135,7 +151,7 @@ Exit codes:
 		for _, f := range report.Findings {
 			fs := make([]apiFix, 0, len(f.Fixes))
 			for _, fx := range f.Fixes {
-				fs = append(fs, apiFix{TestID: fx.TestID, Description: fx.Description, Satisfied: fx.Satisfied, Skipped: fx.Skipped, ApplyFlag: fx.ApplyFlag})
+				fs = append(fs, newAPIFix(&fx))
 			}
 			result.Findings = append(result.Findings, apiFinding{
 				TestID:      f.TestID,
@@ -149,7 +165,7 @@ Exit codes:
 			})
 		}
 		for _, f := range report.Unmatched {
-			result.UnmatchedFixes = append(result.UnmatchedFixes, apiFix{TestID: f.TestID, Description: f.Description, Satisfied: f.Satisfied, Skipped: f.Skipped, ApplyFlag: f.ApplyFlag})
+			result.UnmatchedFixes = append(result.UnmatchedFixes, newAPIFix(&f))
 		}
 		for _, d := range report.Drift {
 			result.Drift = append(result.Drift, apiDrift{TestID: d.TestID, Description: d.Description, Details: d.Details})

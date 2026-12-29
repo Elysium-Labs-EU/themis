@@ -14,7 +14,7 @@ func TestSSHDisableDirectiveFixAtLifecycle(t *testing.T) {
 		t.Fatalf("seeding sshd_config: %v", err)
 	}
 	noopReload := func() error { return nil }
-	f := sshDisableDirectiveFixAt("TEST-ID", "test fix", path, noopReload, "PermitRootLogin")
+	f := sshDisableDirectiveFixAt("TEST-ID", "test fix", path, fakeSSHD(path), noopReload, "PermitRootLogin")
 
 	satisfied, err := f.Check()
 	if err != nil {
@@ -57,7 +57,7 @@ func TestSSHDisableDirectiveFixAtRevertKeepsPostApplyEdits(t *testing.T) {
 	if err := os.WriteFile(path, []byte("PermitRootLogin yes\n"), 0o600); err != nil {
 		t.Fatalf("seeding sshd_config: %v", err)
 	}
-	f := sshDisableDirectiveFixAt("TEST-ID", "test fix", path, func() error { return nil }, "PermitRootLogin")
+	f := sshDisableDirectiveFixAt("TEST-ID", "test fix", path, fakeSSHD(path), func() error { return nil }, "PermitRootLogin")
 
 	revertData, err := f.Apply(noRecord)
 	if err != nil {
@@ -99,7 +99,7 @@ func TestSSHDisableDirectiveFixAtIgnoresNarrowerMatchException(t *testing.T) {
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatalf("seeding sshd_config: %v", err)
 	}
-	f := sshDisableDirectiveFixAt("TEST-ID", "test fix", path, func() error { return nil }, "PermitRootLogin")
+	f := sshDisableDirectiveFixAt("TEST-ID", "test fix", path, fakeSSHD(path), func() error { return nil }, "PermitRootLogin")
 
 	satisfied, err := f.Check()
 	if err != nil {
@@ -140,7 +140,7 @@ func TestSSHDisableDirectiveFixAtDoesNotDestroyMatchException(t *testing.T) {
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatalf("seeding sshd_config: %v", err)
 	}
-	f := sshDisableDirectiveFixAt("TEST-ID", "test fix", path, func() error { return nil }, "PermitRootLogin")
+	f := sshDisableDirectiveFixAt("TEST-ID", "test fix", path, fakeSSHD(path), func() error { return nil }, "PermitRootLogin")
 
 	satisfied, err := f.Check()
 	if err != nil {
@@ -170,7 +170,7 @@ func TestSSHDisableDirectiveFixAtWarnsWhenMatchBlockRedefinesKey(t *testing.T) {
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatalf("seeding sshd_config: %v", err)
 	}
-	f := sshDisableDirectiveFixAt("TEST-ID", "test fix", path, func() error { return nil }, "PermitRootLogin")
+	f := sshDisableDirectiveFixAt("TEST-ID", "test fix", path, fakeSSHD(path), func() error { return nil }, "PermitRootLogin")
 
 	if f.Warn == nil {
 		t.Fatal("expected Warn to be set")
@@ -192,7 +192,7 @@ func TestSSHDisableDirectiveFixAtNoWarnWithoutMatchBlock(t *testing.T) {
 	if err := os.WriteFile(path, []byte("PermitRootLogin yes\n"), 0o600); err != nil {
 		t.Fatalf("seeding sshd_config: %v", err)
 	}
-	f := sshDisableDirectiveFixAt("TEST-ID", "test fix", path, func() error { return nil }, "PermitRootLogin")
+	f := sshDisableDirectiveFixAt("TEST-ID", "test fix", path, fakeSSHD(path), func() error { return nil }, "PermitRootLogin")
 
 	_, detected, err := f.Warn()
 	if err != nil {
@@ -205,21 +205,16 @@ func TestSSHDisableDirectiveFixAtNoWarnWithoutMatchBlock(t *testing.T) {
 
 func TestSSHDisableDirectiveFixAtMissingFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "does-not-exist")
-	f := sshDisableDirectiveFixAt("TEST-ID", "test fix", path, func() error { return nil }, "PermitRootLogin")
+	f := sshDisableDirectiveFixAt("TEST-ID", "test fix", path, fakeSSHD(path), func() error { return nil }, "PermitRootLogin")
 
-	satisfied, err := f.Check()
-	if err != nil {
-		t.Fatalf("Check on missing file: %v", err)
+	if ok, err := f.Check(); err == nil || ok {
+		t.Fatalf("Check on missing file = %v, %v; want an error", ok, err)
 	}
-	if satisfied {
-		t.Fatal("expected unsatisfied when config file doesn't exist")
+	if _, err := f.Apply(noRecord); err == nil {
+		t.Fatal("expected Apply to refuse a config that does not exist")
 	}
-
-	if _, err := f.Apply(noRecord); err != nil {
-		t.Fatalf("Apply should create the file: %v", err)
-	}
-	if _, err := os.Stat(path); err != nil {
-		t.Fatalf("expected file to exist after Apply: %v", err)
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected Apply to create nothing: %v", err)
 	}
 }
 
@@ -409,7 +404,7 @@ func TestSSHPasswordAuthFixWithRefusesWithoutAuthorizedKeys(t *testing.T) {
 		t.Fatalf("seeding sshd_config: %v", err)
 	}
 	noHomes := func() ([]string, error) { return []string{t.TempDir()}, nil }
-	f := sshPasswordAuthFixWith(path, func() error { return nil }, noHomes)
+	f := sshPasswordAuthFixWith(path, fakeSSHD(path), func() error { return nil }, noHomes)
 
 	if _, err := f.Apply(noRecord); err == nil {
 		t.Fatal("expected Apply to refuse when no authorized_keys exist")
@@ -438,7 +433,7 @@ func TestSSHPasswordAuthFixWithAppliesWhenAuthorizedKeysPresent(t *testing.T) {
 		t.Fatalf("writing authorized_keys: %v", err)
 	}
 	withHome := func() ([]string, error) { return []string{home}, nil }
-	f := sshPasswordAuthFixWith(path, func() error { return nil }, withHome)
+	f := sshPasswordAuthFixWith(path, fakeSSHD(path), func() error { return nil }, withHome)
 
 	if _, err := f.Apply(noRecord); err != nil {
 		t.Fatalf("Apply: %v", err)
@@ -460,7 +455,7 @@ func TestSSHPasswordAuthFixWithPropagatesHomeDirsError(t *testing.T) {
 	}
 	boom := errors.New("boom")
 	failingHomes := func() ([]string, error) { return nil, boom }
-	f := sshPasswordAuthFixWith(path, func() error { return nil }, failingHomes)
+	f := sshPasswordAuthFixWith(path, fakeSSHD(path), func() error { return nil }, failingHomes)
 
 	if _, err := f.Apply(noRecord); !errors.Is(err, boom) {
 		t.Fatalf("expected Apply to propagate homeDirs error, got %v", err)
@@ -477,7 +472,7 @@ func TestSSHPermitRootLoginFixWithRefusesWithoutAnyAuthorizedKeys(t *testing.T) 
 		t.Fatalf("seeding sshd_config: %v", err)
 	}
 	noHomes := func() ([]string, error) { return []string{t.TempDir()}, nil }
-	f := sshPermitRootLoginFixWith(path, func() error { return nil }, noHomes)
+	f := sshPermitRootLoginFixWith(path, fakeSSHD(path), func() error { return nil }, noHomes)
 
 	if _, err := f.Apply(noRecord); err == nil {
 		t.Fatal("expected Apply to refuse when no authorized_keys exist anywhere")
@@ -506,7 +501,7 @@ func TestSSHPermitRootLoginFixWithAppliesWhenAuthorizedKeysPresent(t *testing.T)
 		t.Fatalf("writing authorized_keys: %v", err)
 	}
 	withHome := func() ([]string, error) { return []string{home}, nil }
-	f := sshPermitRootLoginFixWith(path, func() error { return nil }, withHome)
+	f := sshPermitRootLoginFixWith(path, fakeSSHD(path), func() error { return nil }, withHome)
 
 	if _, err := f.Apply(noRecord); err != nil {
 		t.Fatalf("Apply: %v", err)
@@ -528,7 +523,7 @@ func TestSSHPermitRootLoginFixWithPropagatesHomeDirsError(t *testing.T) {
 	}
 	boom := errors.New("boom")
 	failingHomes := func() ([]string, error) { return nil, boom }
-	f := sshPermitRootLoginFixWith(path, func() error { return nil }, failingHomes)
+	f := sshPermitRootLoginFixWith(path, fakeSSHD(path), func() error { return nil }, failingHomes)
 
 	if _, err := f.Apply(noRecord); !errors.Is(err, boom) {
 		t.Fatalf("expected Apply to propagate homeDirs error, got %v", err)
@@ -548,11 +543,11 @@ func TestSSHPermitRootLoginFixWithRefusesRootOnlyKeyWhenPasswordAuthAlreadyDisab
 		t.Fatalf("seeding sshd_config: %v", err)
 	}
 	// homeDirs mimics systemHomeDirectories: root's home is always
-	// present. It's never stat'd here since nonRootAuthorizedKeysExist
+	// present. It's never stat'd here since fallbackHomes
 	// filters it out before any I/O, so this stays hermetic even though
 	// "/root" isn't a real, writable directory in the test environment.
 	rootOnly := func() ([]string, error) { return []string{"/root"}, nil }
-	f := sshPermitRootLoginFixWith(path, func() error { return nil }, rootOnly)
+	f := sshPermitRootLoginFixWith(path, fakeSSHD(path), func() error { return nil }, rootOnly)
 
 	if _, err := f.Apply(noRecord); err == nil {
 		t.Fatal("expected Apply to refuse: disabling root login too would leave no way in")
@@ -574,7 +569,7 @@ func TestSSHPasswordAuthFixWithRefusesRootOnlyKeyWhenRootLoginAlreadyDisabled(t 
 		t.Fatalf("seeding sshd_config: %v", err)
 	}
 	rootOnly := func() ([]string, error) { return []string{"/root"}, nil }
-	f := sshPasswordAuthFixWith(path, func() error { return nil }, rootOnly)
+	f := sshPasswordAuthFixWith(path, fakeSSHD(path), func() error { return nil }, rootOnly)
 
 	if _, err := f.Apply(noRecord); err == nil {
 		t.Fatal("expected Apply to refuse: disabling password auth too would leave no way in")
@@ -602,7 +597,7 @@ func TestSSHPermitRootLoginFixWithAppliesWhenNonRootKeyPresentAndPasswordAuthAlr
 		t.Fatalf("writing authorized_keys: %v", err)
 	}
 	homes := func() ([]string, error) { return []string{"/root", nonRootHome}, nil }
-	f := sshPermitRootLoginFixWith(path, func() error { return nil }, homes)
+	f := sshPermitRootLoginFixWith(path, fakeSSHD(path), func() error { return nil }, homes)
 
 	if _, err := f.Apply(noRecord); err != nil {
 		t.Fatalf("Apply: %v", err)

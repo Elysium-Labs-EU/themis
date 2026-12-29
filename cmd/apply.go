@@ -77,7 +77,8 @@ func runApply(cmd *cobra.Command, statePath string) error {
 	return reportApplyOutcome(cmd, statePath, applied, held, failed)
 }
 
-// applyPlannedFix brings a single planned fix to satisfied — skipping it
+// applyPlannedFix brings a single planned fix to satisfied — failing it when
+// its state could not be checked, skipping it
 // (already satisfied, or a Warn the operator hasn't --force'd past),
 // resolving a trust exemption if the fix needs one, and applying — printing
 // progress the same way for every case. Only a state.Save I/O failure
@@ -85,6 +86,10 @@ func runApply(cmd *cobra.Command, statePath string) error {
 // is reported via the returned applyOutcome instead, since one fix failing
 // must not abort the rest of the run.
 func applyPlannedFix(cmd *cobra.Command, statePath string, p *PlannedFix, snap *state.Snapshot) (applyOutcome, error) {
+	if p.Unverified != "" {
+		printFixUnverified(cmd.OutOrStdout(), p.TestID, p.Unverified)
+		return outcomeFailed, nil
+	}
 	printSkipped(cmd.OutOrStdout(), p.TestID, p.Skipped)
 	if p.Satisfied {
 		if len(p.Skipped) > 0 {
