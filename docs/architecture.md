@@ -17,13 +17,16 @@ themis follows the dependency rule of clean architecture: code that decides does
            state  config                         files themis owns
             |
             v
+ readers   sshd                                  the config sshd uses
+            |
+            v
  core      audit         Finding, Source, source registry
            checkreport   merges findings with fixes
            nginx         parses, assesses and rewrites config text
            securitytxt   schedule
 ```
 
-Imports point down, with one accepted sideways step: `internal/osquery` reads what `internal/state` recorded. `internal/binpath` and `internal/tlscert` are helpers with I/O that adapters use.
+Imports point down, with one accepted sideways step: `internal/osquery` reads what `internal/state` recorded. `internal/sshd` runs `sshd -T` and parses the result, for the fixes and the drift checks. `internal/binpath` and `internal/tlscert` are helpers with I/O that adapters use.
 
 ## Principles
 
@@ -63,7 +66,7 @@ A fix undoes only its own edits, and rollback returns to the state before the fi
 
 ### Verify by another route
 
-`internal/osquery` checks applied fixes without using the code that applied them. A shared bug would otherwise hide itself. It may share expected values, not logic.
+`internal/osquery` checks applied fixes without using the code that applied them. A shared bug would otherwise hide itself. It may share expected values and the reader of a program's own config, such as `internal/sshd`, because two parsers for one question can disagree. It does not call the fixes. A shared reader needs an integration test against the real program. See [the ADR](./adr/2812261752-ask-sshd-for-its-config-in-the-fixes.md).
 
 ### Outside input is not trusted
 
@@ -85,6 +88,7 @@ themis runs as root. Commands come from fixed directories (`internal/binpath`), 
 
 - `check` and `plan` do not apply fixes.
 - An audit source that fails does not stop the others. The report lists the failure, and the command exits 1.
+- A fix whose `Check` fails is unverified: reported with the reason, not satisfied and not applied. The others continue. `plan` and `check` still exit 0, and `apply` exits 1.
 - A drift check that cannot be answered is reported as unverified, never as satisfied. See [the ADR](./adr/2612261705-report-what-the-audit-could-not-check.md).
 - A fix that fails does not stop the others. A failure to save state does.
 - `apply` assesses every fix before it runs any of them. A fix that needs the result of another one takes a second run.
@@ -94,6 +98,7 @@ themis runs as root. Commands come from fixed directories (`internal/binpath`), 
 | You are adding | Put it in |
 |---|---|
 | A parser or a decision about config text | A core package, like `internal/nginx` |
+| A reader of a program's own config that more than one package needs | Its own package, like `internal/sshd` |
 | An external audit tool | A new package that implements `audit.Source` |
 | A check that needs no external audit tool | `internal/native` |
 | A change to the host | `internal/fix`, listed in `fix.Registry` |
