@@ -95,6 +95,7 @@ tasks:
       - task: gates:check-file-size
       - task: gates:check-golangci-pin
       - task: gates:check-arrow-notation
+      - task: gates:check-adr-ids
       - echo "All CI checks passed!"
 
   adr-find:
