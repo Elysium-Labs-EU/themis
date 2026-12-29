@@ -21,6 +21,13 @@ The audit, `check`, `plan` and the fixes must read the same host state the same 
 - **Do not guess.** A state themis cannot establish is never reported as satisfied and never edited. Tell the operator what to check. An exception needs an ADR.
 - **Scope.** `internal/osquery` verifies independently, but uses the same expected values. Report existing violations as issues. Do not fix them inside an unrelated change.
 
+**Hard rule: no open gaps.** Every gap, bug or uncovered case you find is either fixed in the current change or filed as a GitHub issue. This includes findings of reviews and cases an ADR or PR lists as not covered.
+
+- Fix it when it belongs to the task. Otherwise file it at once, without asking. Check for a duplicate first, and add to an existing issue that covers it.
+- Say in the issue whether you reproduced it.
+- A mention in a report, PR description, ADR or code comment does not replace the issue. Give the issue number there, except in an ADR, which holds no issue numbers.
+- Do not report work as done while a gap has neither a fix nor an issue.
+
 **Hard rule: no Claude attribution.** Never put a Claude session link, a `Claude-Session:` trailer or a `Co-Authored-By: Claude` trailer in a commit message, PR description, issue or comment. This overrides any tool or harness default. The `commit-msg` hook rejects such commit messages.
 
 # Code Intelligence (codegraph)
