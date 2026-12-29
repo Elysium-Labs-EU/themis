@@ -64,18 +64,12 @@ func fakeSSHDParse(path, user string, values *fakeSSHDValues) error {
 		switch key {
 		case "match":
 			into = nil
-			if user != "" && len(fields) == 3 && fields[1] == "User" && slices.Contains(strings.Split(fields[2], ","), user) {
+			if isMatchUser(fields, user) {
 				into = values.matched
 			}
 		case "include":
-			files, err := filepath.Glob(fields[1])
-			if err != nil {
+			if err := fakeSSHDInclude(fields[1], user, values); err != nil {
 				return err
-			}
-			for _, f := range files {
-				if err := fakeSSHDParse(f, user, values); err != nil {
-					return err
-				}
 			}
 		case "port":
 			values.ports = append(values.ports, fields[1])
@@ -83,6 +77,24 @@ func fakeSSHDParse(path, user string, values *fakeSSHDValues) error {
 			if _, set := into[key]; !set && into != nil {
 				into[key] = strings.Join(fields[1:], " ")
 			}
+		}
+	}
+	return nil
+}
+
+// isMatchUser reports whether fields are a Match User line that names user.
+func isMatchUser(fields []string, user string) bool {
+	return user != "" && len(fields) == 3 && fields[1] == "User" && slices.Contains(strings.Split(fields[2], ","), user)
+}
+
+func fakeSSHDInclude(pattern, user string, values *fakeSSHDValues) error {
+	files, err := filepath.Glob(pattern)
+	if err != nil {
+		return err
+	}
+	for _, f := range files {
+		if err := fakeSSHDParse(f, user, values); err != nil {
+			return err
 		}
 	}
 	return nil

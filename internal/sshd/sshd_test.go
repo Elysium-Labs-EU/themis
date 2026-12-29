@@ -1,6 +1,7 @@
 package sshd
 
 import (
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -122,5 +123,14 @@ func TestUserArgs(t *testing.T) {
 	}
 	if got, want := userArgs("/tmp/c", "alice"), []string{"-T", "-C", spec, "-f", "/tmp/c"}; !slices.Equal(got, want) {
 		t.Errorf("userArgs with a config = %q, want %q", got, want)
+	}
+}
+
+// It fails the same way with and without sshd on the host.
+func TestEffectiveConfigForNamesTheUserItFailedFor(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing")
+	config, err := EffectiveConfigFor(t.Context(), missing, "alice")
+	if err == nil || config != "" || !strings.Contains(err.Error(), "alice") {
+		t.Errorf("EffectiveConfigFor = %q, %v; want an error naming alice", config, err)
 	}
 }

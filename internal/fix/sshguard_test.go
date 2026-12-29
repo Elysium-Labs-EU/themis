@@ -165,17 +165,8 @@ func TestSSHLockoutGuardLooksAtEveryAccount(t *testing.T) {
 		{"sshd cannot answer for either", "", "", "boom"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			accounts := make([]account, 0, 2)
-			for _, name := range []string{"alice", "carol"} {
-				home := filepath.Join(dir, name)
-				if err := os.MkdirAll(filepath.Join(home, ".ssh"), 0o700); err != nil {
-					t.Fatal(err)
-				}
-				seedFile(t, filepath.Join(home, ".ssh", "authorized_keys"), usableKey)
-				accounts = append(accounts, account{name: name, home: home, root: false})
-			}
-			path := filepath.Join(dir, "sshd_config")
+			accounts := []account{accountWithKey(t, "alice", false), accountWithKey(t, "carol", false)}
+			path := filepath.Join(t.TempDir(), "sshd_config")
 			seedFile(t, path, "Port 22\n")
 			forUser := func(user string) (string, error) {
 				config := map[string]string{"alice": tc.alice, "carol": tc.carol}[user]
@@ -186,12 +177,45 @@ func TestSSHLockoutGuardLooksAtEveryAccount(t *testing.T) {
 			}
 
 			_, err := sshPasswordAuthFixWith(path, fakeSSHD(path), forUser, noReload, func() ([]account, error) { return accounts, nil }).Apply(noRecord)
-			if tc.refusal == "" && err != nil {
-				t.Errorf("Apply = %v, want it to apply", err)
-			}
-			if tc.refusal != "" && (err == nil || !strings.Contains(err.Error(), "refusing") || !strings.Contains(err.Error(), tc.refusal)) {
-				t.Errorf("Apply = %v, want a refusal naming %q", err, tc.refusal)
-			}
+			assertRefusal(t, err, tc.refusal)
 		})
+	}
+}
+
+// A root account counts only when its answer says that root may log in.
+func TestSSHLockoutGuardDoesNotGuessPermitRootLogin(t *testing.T) {
+	root := []account{accountWithKey(t, "root", true)}
+	if ok, err := usableKeyExists(keysOn, root); !ok || err != nil {
+		t.Errorf("usableKeyExists = %v, %v; want the key to count", ok, err)
+	}
+	unlisted := func(string) (string, error) { return defaultKeyLogin, nil }
+	if ok, err := usableKeyExists(unlisted, root); ok || err == nil || !strings.Contains(err.Error(), "PermitRootLogin") {
+		t.Errorf("usableKeyExists = %v, %v; want an error naming PermitRootLogin", ok, err)
+	}
+}
+
+// accountWithKey returns an account with a usable key in its home directory.
+func accountWithKey(t *testing.T, name string, root bool) account {
+	t.Helper()
+	home := t.TempDir()
+	if err := os.Mkdir(filepath.Join(home, ".ssh"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	seedFile(t, filepath.Join(home, ".ssh", "authorized_keys"), usableKey)
+	return account{name: name, home: home, root: root}
+}
+
+// assertRefusal checks that err is a refusal that gives reason, or that there
+// is no error when reason is empty.
+func assertRefusal(t *testing.T, err error, reason string) {
+	t.Helper()
+	if reason == "" {
+		if err != nil {
+			t.Errorf("Apply = %v, want it to apply", err)
+		}
+		return
+	}
+	if err == nil || !strings.Contains(err.Error(), "refusing") || !strings.Contains(err.Error(), reason) {
+		t.Errorf("Apply = %v, want a refusal naming %q", err, reason)
 	}
 }
