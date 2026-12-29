@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/Elysium-Labs-EU/themis/internal/nginx"
@@ -38,24 +37,24 @@ func sshdDisabled(effective, key string) (bool, error) {
 }
 
 func sshPermitRootLoginFix() Fix {
-	return sshPermitRootLoginFixWith(sshdConfigPath, readSSHD, reloadSSHD, systemHomeDirectories)
+	return sshPermitRootLoginFixWith(sshdConfigPath, readSSHD, reloadSSHD, systemAccounts)
 }
 
 // sshPermitRootLoginFixWith builds the SSH-7408-ROOTLOGIN fix with path,
-// reload, and homeDirs parameterized for testability (mirrors
+// reload, and accounts parameterized for testability (mirrors
 // sshPasswordAuthFixWith's rationale below). Its Apply is guarded by
 // sshLockoutGuardOK the same way sshPasswordAuthFixWith's is: disabling
 // root login with no usable key left anywhere would lock out a
 // root-key-only host, since PermitRootLogin no blocks root SSH access
 // entirely, key or password.
-func sshPermitRootLoginFixWith(path string, effective sshdReader, reload func() error, homeDirs func() ([]string, error)) Fix {
+func sshPermitRootLoginFixWith(path string, effective sshdReader, reload func() error, accounts accountsReader) Fix {
 	f := sshDisableDirectiveFixAt("SSH-7408-ROOTLOGIN", "disable SSH root login (PermitRootLogin no)", path, effective, reload, "PermitRootLogin")
 	f.LynisID = "SSH-7408"
 	applyDirective := f.Apply
 	f.Apply = func(record Recorder) ([]byte, error) {
-		ok, err := sshLockoutGuardOK(effective, homeDirs, "PasswordAuthentication")
+		ok, err := sshLockoutGuardOK(effective, accounts, "PasswordAuthentication")
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("refusing to disable SSH root login: %w", err)
 		}
 		if !ok {
 			return nil, errors.New("refusing to disable SSH root login: no non-root account has a usable authorized_keys entry, and password authentication is (or will be) disabled — this would lock you out")
@@ -66,20 +65,20 @@ func sshPermitRootLoginFixWith(path string, effective sshdReader, reload func() 
 }
 
 func sshPasswordAuthFix() Fix {
-	return sshPasswordAuthFixWith(sshdConfigPath, readSSHD, reloadSSHD, systemHomeDirectories)
+	return sshPasswordAuthFixWith(sshdConfigPath, readSSHD, reloadSSHD, systemAccounts)
 }
 
 // sshPasswordAuthFixWith builds the SSH-7408-PASSWDAUTH fix with path,
-// reload, and homeDirs parameterized for testability (mirrors
+// reload, and accounts parameterized for testability (mirrors
 // sshDisableDirectiveFixAt's rationale below).
-func sshPasswordAuthFixWith(path string, effective sshdReader, reload func() error, homeDirs func() ([]string, error)) Fix {
+func sshPasswordAuthFixWith(path string, effective sshdReader, reload func() error, accounts accountsReader) Fix {
 	f := sshDisableDirectiveFixAt("SSH-7408-PASSWDAUTH", "disable SSH password authentication (PasswordAuthentication no)", path, effective, reload, "PasswordAuthentication")
 	f.LynisID = "SSH-7408"
 	applyDirective := f.Apply
 	f.Apply = func(record Recorder) ([]byte, error) {
-		ok, err := sshLockoutGuardOK(effective, homeDirs, "PermitRootLogin")
+		ok, err := sshLockoutGuardOK(effective, accounts, "PermitRootLogin")
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("refusing to disable SSH password authentication: %w", err)
 		}
 		if !ok {
 			return nil, errors.New("refusing to disable SSH password authentication: no non-root account has a usable authorized_keys entry, and root login is (or will be) disabled — this would lock you out")
@@ -89,7 +88,7 @@ func sshPasswordAuthFixWith(path string, effective sshdReader, reload func() err
 	return f
 }
 
-// sshLockoutGuardOK asks sshd for its effective config and resolves homeDirs,
+// sshLockoutGuardOK asks sshd for its effective config and lists the accounts,
 // then applies sshAuthorizedKeysGuard against otherDirective — the
 // SSH-7408 directive the calling fix does not itself manage. Both
 // sshPermitRootLoginFixWith and sshPasswordAuthFixWith call this from
@@ -98,21 +97,21 @@ func sshPasswordAuthFixWith(path string, effective sshdReader, reload func() err
 // applies every unsatisfied fix in one sequential pass, writing each
 // change to disk immediately, so whichever of the two runs second always
 // observes the first one's already-persisted directive (see F-015).
-func sshLockoutGuardOK(effective sshdReader, homeDirs func() ([]string, error), otherDirective string) (bool, error) {
+func sshLockoutGuardOK(effective sshdReader, accounts accountsReader, otherDirective string) (bool, error) {
 	config, err := effective()
 	if err != nil {
 		return false, err
 	}
-	homes, err := homeDirs()
+	all, err := accounts()
 	if err != nil {
-		return false, fmt.Errorf("listing home directories: %w", err)
+		return false, fmt.Errorf("listing accounts: %w", err)
 	}
-	return sshAuthorizedKeysGuard(config, homes, otherDirective)
+	return sshAuthorizedKeysGuard(config, all, otherDirective)
 }
 
 // sshAuthorizedKeysGuard reports whether it is safe to disable the SSH-
 // 7408 directive being guarded, given sshd's effective config and
-// the system's home directories. If otherDirective (the sibling SSH-7408
+// the system's accounts. If otherDirective (the sibling SSH-7408
 // directive this fix does not manage) is already "no", root's own key
 // stops being a usable fallback — PermitRootLogin no blocks root SSH
 // entirely, and PasswordAuthentication no removes the password fallback —
@@ -120,31 +119,35 @@ func sshLockoutGuardOK(effective sshdReader, homeDirs func() ([]string, error), 
 // root) keeps the host reachable, and the guard requires one. Otherwise
 // the sibling directive is still permissive, so any account's key
 // (including root's) is an adequate fallback, mirroring the simpler
-// single-fix guard.
-func sshAuthorizedKeysGuard(effective string, homes []string, otherDirective string) (bool, error) {
-	usable, err := fallbackHomes(effective, homes, otherDirective)
+// single-fix guard. A key counts only if sshd accepts it as the sole proof
+// and reads the file it is in. A setting that rules this out, or that leaves
+// it unclear, is an error.
+func sshAuthorizedKeysGuard(effective string, accounts []account, otherDirective string) (bool, error) {
+	usable, err := fallbackAccounts(effective, accounts, otherDirective)
 	if err != nil {
 		return false, err
 	}
-	return authorizedKeysExist(usable)
+	if err := sshd.KeyLogin(effective); err != nil {
+		return false, err
+	}
+	return usableKeyExists(effective, usable)
 }
 
-// fallbackHomes returns the homes whose keys still give a way in: all of
-// them, or without root's own ("/root", the path every homeDirs
-// implementation in this package guarantees is present — see
-// homeDirectoriesFrom) once otherDirective is "no" too. Pure — no I/O.
-func fallbackHomes(effective string, homes []string, otherDirective string) ([]string, error) {
+// fallbackAccounts returns the accounts whose keys still give a way in: all of
+// them, or the ones other than root once otherDirective is "no" too.
+// Pure — no I/O.
+func fallbackAccounts(effective string, accounts []account, otherDirective string) ([]account, error) {
 	otherDisabled, err := sshdDisabled(effective, otherDirective)
 	if err != nil {
 		return nil, err
 	}
 	if !otherDisabled {
-		return homes, nil
+		return accounts, nil
 	}
-	nonRoot := make([]string, 0, len(homes))
-	for _, h := range homes {
-		if h != "/root" {
-			nonRoot = append(nonRoot, h)
+	nonRoot := make([]account, 0, len(accounts))
+	for _, a := range accounts {
+		if !a.root {
+			nonRoot = append(nonRoot, a)
 		}
 	}
 	return nonRoot, nil
@@ -195,52 +198,63 @@ func hasUsableAuthorizedKey(content string) bool {
 	return false
 }
 
-// authorizedKeysExist reports whether any of the given home directories
-// has a usable .ssh/authorized_keys — i.e. at least one real,
-// unrestricted key, not just a comment-only file or a restricted
-// ("command=..."-style) key — meaning pubkey login is actually possible.
+// usableKeyExists reports whether any of accounts has a usable key in a file
+// sshd reads for it — i.e. at least one real, unrestricted key, not just a
+// comment-only file or a restricted ("command=..."-style) key.
 // Guards sshPasswordAuthFix and sshPermitRootLoginFix: disabling either
 // without this would risk permanently locking out accounts that have no
 // usable fallback, since there is no recovery short of console access.
-func authorizedKeysExist(homes []string) (bool, error) {
-	for _, home := range homes {
-		content, existed, err := ReadFileOrEmpty(filepath.Join(home, ".ssh", "authorized_keys"))
+func usableKeyExists(effective string, accounts []account) (bool, error) {
+	for _, a := range accounts {
+		paths, err := sshd.AuthorizedKeysPaths(effective, a.name, a.home)
 		if err != nil {
 			return false, err
 		}
-		if existed && hasUsableAuthorizedKey(string(content)) {
-			return true, nil
+		for _, path := range paths {
+			content, existed, err := ReadFileOrEmpty(path)
+			if err != nil {
+				return false, err
+			}
+			if existed && hasUsableAuthorizedKey(string(content)) {
+				return true, nil
+			}
 		}
 	}
 	return false, nil
 }
 
-// systemHomeDirectories reads /etc/passwd for the real system.
-func systemHomeDirectories() ([]string, error) {
-	return homeDirectoriesFrom("/etc/passwd")
+// account is one login account of the host.
+type account struct {
+	name, home string
+	root       bool // PermitRootLogin applies to it
 }
 
-// homeDirectoriesFrom returns every home directory listed in passwdPath,
-// plus /root explicitly (some minimal images omit a root passwd entry).
-func homeDirectoriesFrom(passwdPath string) ([]string, error) {
+// accountsReader lists the accounts of the host. Tests inject a fake.
+type accountsReader func() ([]account, error)
+
+func systemAccounts() ([]account, error) { return accountsFrom("/etc/passwd") }
+
+// accountsFrom returns every account with a home directory in passwdPath,
+// plus root explicitly (some minimal images omit a root passwd entry).
+func accountsFrom(passwdPath string) ([]account, error) {
 	f, err := os.Open(passwdPath) //nolint:gosec // passwdPath is a fixed constant at the real call site; parameterized for tests
 	if err != nil {
 		return nil, fmt.Errorf("reading %s: %w", passwdPath, err)
 	}
 	defer func() { _ = f.Close() }()
 
-	homes := []string{"/root"}
+	accounts := []account{{name: "root", home: "/root", root: true}}
 	scanner := bufio.NewScanner(f)
 	for scanner.Scan() {
 		fields := strings.Split(scanner.Text(), ":")
 		if len(fields) >= 6 && fields[5] != "" {
-			homes = append(homes, fields[5])
+			accounts = append(accounts, account{name: fields[0], home: fields[5], root: fields[2] == "0" || fields[5] == "/root"})
 		}
 	}
 	if err := scanner.Err(); err != nil {
 		return nil, fmt.Errorf("reading %s: %w", passwdPath, err)
 	}
-	return homes, nil
+	return accounts, nil
 }
 
 func reloadSSHD() error {

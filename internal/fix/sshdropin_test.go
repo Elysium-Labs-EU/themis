@@ -88,7 +88,7 @@ func TestSSHApplyUndoesAnEditSSHDDoesNotUse(t *testing.T) {
 // Root login turned off in a drop-in leaves root's own key useless, so the
 // lockout guard has to see it.
 func TestSSHLockoutGuardSeesADropIn(t *testing.T) {
-	rootOnly := func() ([]string, error) { return []string{"/root"}, nil }
+	rootOnly := func() ([]account, error) { return []account{rootAccount}, nil }
 	path, _ := seedDropIn(t, "", "PermitRootLogin no\n")
 	original := readString(t, path)
 	if _, err := sshPasswordAuthFixWith(path, fakeSSHD(path), noReload, rootOnly).Apply(noRecord); err == nil || !strings.Contains(err.Error(), "refusing") {
@@ -104,23 +104,23 @@ func TestSSHLockoutGuardSeesADropIn(t *testing.T) {
 }
 
 // The host running the tests may have no key for root, so this looks at the
-// homes that count and not at the refusal.
-func TestFallbackHomesDropsRootWhenADropInDisablesTheOtherSetting(t *testing.T) {
-	homes := []string{"/root", "/home/a"}
-	for dropIn, want := range map[string][]string{
-		"PermitRootLogin no\n":  {"/home/a"},
-		"PermitRootLogin yes\n": homes,
+// accounts that count and not at the refusal.
+func TestFallbackAccountsDropsRootWhenADropInDisablesTheOtherSetting(t *testing.T) {
+	accounts := []account{rootAccount, user("/home/a")}
+	for dropIn, want := range map[string][]account{
+		"PermitRootLogin no\n":  {user("/home/a")},
+		"PermitRootLogin yes\n": accounts,
 	} {
 		path, _ := seedDropIn(t, "", dropIn)
 		config, err := fakeSSHD(path)()
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got, err := fallbackHomes(config, homes, "PermitRootLogin"); err != nil || !slices.Equal(got, want) {
-			t.Errorf("%q: homes = %v, %v; want %v", dropIn, got, err, want)
+		if got, err := fallbackAccounts(config, accounts, "PermitRootLogin"); err != nil || !slices.Equal(got, want) {
+			t.Errorf("%q: accounts = %v, %v; want %v", dropIn, got, err, want)
 		}
 	}
-	if _, err := fallbackHomes("port 22\n", homes, "PermitRootLogin"); err == nil {
+	if _, err := fallbackAccounts("port 22\n", accounts, "PermitRootLogin"); err == nil {
 		t.Error("an unknown setting was taken as an answer")
 	}
 }

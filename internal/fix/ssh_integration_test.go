@@ -3,6 +3,7 @@
 package fix
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -57,8 +58,26 @@ func TestIntegrationSSHFixUndoesAnEditThatMatchAllBeats(t *testing.T) {
 	assertContent(t, path, original)
 }
 
+// TestIntegrationSSHFixLockoutGuard shows that a real sshd prints the key login
+// settings the way the lockout guard reads them.
+func TestIntegrationSSHFixLockoutGuard(t *testing.T) {
+	key := newHostKey(t)
+	// The fake sshd ignores Match blocks, but a real one applies Match all.
+	matchAll := []guardCase{
+		{"Match all, keys off", "Match all\nPubkeyAuthentication no\n", "HOME/.ssh/authorized_keys", "PubkeyAuthentication"},
+		{"Match all, a key is not enough", "Match all\nAuthenticationMethods publickey,password\n", "HOME/.ssh/authorized_keys", "AuthenticationMethods"},
+		{"Match all, other key files", "Match all\nAuthorizedKeysFile DIR/%u\n", "HOME/.ssh/authorized_keys", "authorized_keys"},
+	}
+	for _, tc := range slices.Concat(guardCases, matchAll) {
+		runGuardCase(t, tc, "HostKey "+key+"\n", realSSHD)
+	}
+}
+
 func realSSHD(path string) sshdReader {
-	return func() (string, error) { return runCmdOutput("sshd", "-T", "-f", path) }
+	return func() (string, error) {
+		out, err := binpath.Output(context.Background(), "sshd", "-T", "-f", path)
+		return string(out), err
+	}
 }
 
 // newHostKey returns the path of a new host key. It skips the test without

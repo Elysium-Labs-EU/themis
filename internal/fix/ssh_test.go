@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -218,34 +219,34 @@ func TestSSHDisableDirectiveFixAtMissingFile(t *testing.T) {
 	}
 }
 
-func TestAuthorizedKeysExist(t *testing.T) {
-	t.Run("no homes have a .ssh dir", testAuthorizedKeysExistNoSSHDir)
-	t.Run("authorized_keys file exists but is empty", testAuthorizedKeysExistEmptyFile)
-	t.Run("one of several homes has a populated authorized_keys", testAuthorizedKeysExistOneHomePopulated)
+func TestUsableKeyExists(t *testing.T) {
+	t.Run("no homes have a .ssh dir", testUsableKeyExistsNoSSHDir)
+	t.Run("authorized_keys file exists but is empty", testUsableKeyExistsEmptyFile)
+	t.Run("one of several homes has a populated authorized_keys", testUsableKeyExistsOneHomePopulated)
 	// F-016: a comment-only file has non-empty TrimSpace'd content but no
 	// actual key — the old len(TrimSpace(...))>0 check would have wrongly
 	// reported this as usable.
-	t.Run("authorized_keys file has only comments", testAuthorizedKeysExistCommentsOnly)
+	t.Run("authorized_keys file has only comments", testUsableKeyExistsCommentsOnly)
 	// F-016: a forced-command-restricted key can't give a locked-out
 	// operator an interactive shell, so it must not count as usable.
-	t.Run("only key present is restricted with a forced command", testAuthorizedKeysExistOnlyRestrictedKey)
+	t.Run("only key present is restricted with a forced command", testUsableKeyExistsOnlyRestrictedKey)
 	// F-016: a restricted key alongside a genuinely usable one must still
 	// report true — only the usable key matters.
-	t.Run("restricted key alongside a usable key", testAuthorizedKeysExistRestrictedAndUsableKeys)
+	t.Run("restricted key alongside a usable key", testUsableKeyExistsRestrictedAndUsableKeys)
 }
 
-func testAuthorizedKeysExistNoSSHDir(t *testing.T) {
-	homes := []string{t.TempDir(), t.TempDir()}
-	ok, err := authorizedKeysExist(homes)
+func testUsableKeyExistsNoSSHDir(t *testing.T) {
+	homes := []account{user(t.TempDir()), user(t.TempDir())}
+	ok, err := usableKeyExists(defaultKeyLogin, homes)
 	if err != nil {
-		t.Fatalf("authorizedKeysExist: %v", err)
+		t.Fatalf("usableKeyExists: %v", err)
 	}
 	if ok {
 		t.Fatal("expected false when no home has authorized_keys")
 	}
 }
 
-func testAuthorizedKeysExistEmptyFile(t *testing.T) {
+func testUsableKeyExistsEmptyFile(t *testing.T) {
 	home := t.TempDir()
 	sshDir := filepath.Join(home, ".ssh")
 	if err := os.MkdirAll(sshDir, 0o700); err != nil {
@@ -254,16 +255,16 @@ func testAuthorizedKeysExistEmptyFile(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(sshDir, "authorized_keys"), []byte("   \n"), 0o600); err != nil {
 		t.Fatalf("writing empty authorized_keys: %v", err)
 	}
-	ok, err := authorizedKeysExist([]string{home})
+	ok, err := usableKeyExists(defaultKeyLogin, []account{user(home)})
 	if err != nil {
-		t.Fatalf("authorizedKeysExist: %v", err)
+		t.Fatalf("usableKeyExists: %v", err)
 	}
 	if ok {
 		t.Fatal("expected false when authorized_keys is blank")
 	}
 }
 
-func testAuthorizedKeysExistOneHomePopulated(t *testing.T) {
+func testUsableKeyExistsOneHomePopulated(t *testing.T) {
 	emptyHome := t.TempDir()
 	keyedHome := t.TempDir()
 	sshDir := filepath.Join(keyedHome, ".ssh")
@@ -273,16 +274,16 @@ func testAuthorizedKeysExistOneHomePopulated(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(sshDir, "authorized_keys"), []byte("ssh-ed25519 AAAA... user@host\n"), 0o600); err != nil {
 		t.Fatalf("writing authorized_keys: %v", err)
 	}
-	ok, err := authorizedKeysExist([]string{emptyHome, keyedHome})
+	ok, err := usableKeyExists(defaultKeyLogin, []account{user(emptyHome), user(keyedHome)})
 	if err != nil {
-		t.Fatalf("authorizedKeysExist: %v", err)
+		t.Fatalf("usableKeyExists: %v", err)
 	}
 	if !ok {
 		t.Fatal("expected true when a home has a non-empty authorized_keys")
 	}
 }
 
-func testAuthorizedKeysExistCommentsOnly(t *testing.T) {
+func testUsableKeyExistsCommentsOnly(t *testing.T) {
 	home := t.TempDir()
 	sshDir := filepath.Join(home, ".ssh")
 	if err := os.MkdirAll(sshDir, 0o700); err != nil {
@@ -292,16 +293,16 @@ func testAuthorizedKeysExistCommentsOnly(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(sshDir, "authorized_keys"), []byte(content), 0o600); err != nil {
 		t.Fatalf("writing comment-only authorized_keys: %v", err)
 	}
-	ok, err := authorizedKeysExist([]string{home})
+	ok, err := usableKeyExists(defaultKeyLogin, []account{user(home)})
 	if err != nil {
-		t.Fatalf("authorizedKeysExist: %v", err)
+		t.Fatalf("usableKeyExists: %v", err)
 	}
 	if ok {
 		t.Fatal("expected false for a comment-only authorized_keys file")
 	}
 }
 
-func testAuthorizedKeysExistOnlyRestrictedKey(t *testing.T) {
+func testUsableKeyExistsOnlyRestrictedKey(t *testing.T) {
 	home := t.TempDir()
 	sshDir := filepath.Join(home, ".ssh")
 	if err := os.MkdirAll(sshDir, 0o700); err != nil {
@@ -311,16 +312,16 @@ func testAuthorizedKeysExistOnlyRestrictedKey(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(sshDir, "authorized_keys"), []byte(content), 0o600); err != nil {
 		t.Fatalf("writing restricted authorized_keys: %v", err)
 	}
-	ok, err := authorizedKeysExist([]string{home})
+	ok, err := usableKeyExists(defaultKeyLogin, []account{user(home)})
 	if err != nil {
-		t.Fatalf("authorizedKeysExist: %v", err)
+		t.Fatalf("usableKeyExists: %v", err)
 	}
 	if ok {
 		t.Fatal("expected false when the only key is command-restricted")
 	}
 }
 
-func testAuthorizedKeysExistRestrictedAndUsableKeys(t *testing.T) {
+func testUsableKeyExistsRestrictedAndUsableKeys(t *testing.T) {
 	home := t.TempDir()
 	sshDir := filepath.Join(home, ".ssh")
 	if err := os.MkdirAll(sshDir, 0o700); err != nil {
@@ -331,9 +332,9 @@ func testAuthorizedKeysExistRestrictedAndUsableKeys(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(sshDir, "authorized_keys"), []byte(content), 0o600); err != nil {
 		t.Fatalf("writing mixed authorized_keys: %v", err)
 	}
-	ok, err := authorizedKeysExist([]string{home})
+	ok, err := usableKeyExists(defaultKeyLogin, []account{user(home)})
 	if err != nil {
-		t.Fatalf("authorizedKeysExist: %v", err)
+		t.Fatalf("usableKeyExists: %v", err)
 	}
 	if !ok {
 		t.Fatal("expected true when an unrestricted key is present alongside a restricted one")
@@ -364,35 +365,38 @@ func TestHasUsableAuthorizedKey(t *testing.T) {
 	}
 }
 
-func TestHomeDirectoriesFrom(t *testing.T) {
+func TestAccountsFrom(t *testing.T) {
 	passwd := filepath.Join(t.TempDir(), "passwd")
 	content := "root:x:0:0:root:/root:/bin/bash\n" +
 		"zeus:x:1000:1000:zeus:/home/zeus:/bin/bash\n" +
 		"daemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin\n" +
 		"malformed-line-without-enough-fields\n" +
-		"nohome:x:2000:2000:nohome::/bin/bash\n"
+		"nohome:x:2000:2000:nohome::/bin/bash\n" +
+		"toor:x:0:0:second root:/home/toor:/bin/bash\n" +
+		"backup:x:34:34:backup:/root:/bin/sh\n"
 	if err := os.WriteFile(passwd, []byte(content), 0o644); err != nil {
 		t.Fatalf("writing fake passwd: %v", err)
 	}
 
-	homes, err := homeDirectoriesFrom(passwd)
+	got, err := accountsFrom(passwd)
 	if err != nil {
-		t.Fatalf("homeDirectoriesFrom: %v", err)
+		t.Fatalf("accountsFrom: %v", err)
 	}
-
-	want := []string{"/root", "/root", "/home/zeus", "/usr/sbin"}
-	if len(homes) != len(want) {
-		t.Fatalf("got %v, want %v", homes, want)
+	want := []account{
+		rootAccount,
+		rootAccount,
+		{name: "zeus", home: "/home/zeus", root: false},
+		{name: "daemon", home: "/usr/sbin", root: false},
+		{name: "toor", home: "/home/toor", root: true},
+		{name: "backup", home: "/root", root: true}, // the keys there are root's
 	}
-	for i, h := range want {
-		if homes[i] != h {
-			t.Fatalf("got %v, want %v", homes, want)
-		}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
 	}
 }
 
-func TestHomeDirectoriesFromMissingFile(t *testing.T) {
-	_, err := homeDirectoriesFrom(filepath.Join(t.TempDir(), "does-not-exist"))
+func TestAccountsFromMissingFile(t *testing.T) {
+	_, err := accountsFrom(filepath.Join(t.TempDir(), "does-not-exist"))
 	if err == nil {
 		t.Fatal("expected error when passwd file is missing")
 	}
@@ -403,7 +407,7 @@ func TestSSHPasswordAuthFixWithRefusesWithoutAuthorizedKeys(t *testing.T) {
 	if err := os.WriteFile(path, []byte("Port 22\n"), 0o600); err != nil {
 		t.Fatalf("seeding sshd_config: %v", err)
 	}
-	noHomes := func() ([]string, error) { return []string{t.TempDir()}, nil }
+	noHomes := func() ([]account, error) { return []account{user(t.TempDir())}, nil }
 	f := sshPasswordAuthFixWith(path, fakeSSHD(path), func() error { return nil }, noHomes)
 
 	if _, err := f.Apply(noRecord); err == nil {
@@ -432,7 +436,7 @@ func TestSSHPasswordAuthFixWithAppliesWhenAuthorizedKeysPresent(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(sshDir, "authorized_keys"), []byte("ssh-ed25519 AAAA... user@host\n"), 0o600); err != nil {
 		t.Fatalf("writing authorized_keys: %v", err)
 	}
-	withHome := func() ([]string, error) { return []string{home}, nil }
+	withHome := func() ([]account, error) { return []account{user(home)}, nil }
 	f := sshPasswordAuthFixWith(path, fakeSSHD(path), func() error { return nil }, withHome)
 
 	if _, err := f.Apply(noRecord); err != nil {
@@ -448,17 +452,17 @@ func TestSSHPasswordAuthFixWithAppliesWhenAuthorizedKeysPresent(t *testing.T) {
 	}
 }
 
-func TestSSHPasswordAuthFixWithPropagatesHomeDirsError(t *testing.T) {
+func TestSSHPasswordAuthFixWithPropagatesAccountsError(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sshd_config")
 	if err := os.WriteFile(path, []byte("Port 22\n"), 0o600); err != nil {
 		t.Fatalf("seeding sshd_config: %v", err)
 	}
 	boom := errors.New("boom")
-	failingHomes := func() ([]string, error) { return nil, boom }
+	failingHomes := func() ([]account, error) { return nil, boom }
 	f := sshPasswordAuthFixWith(path, fakeSSHD(path), func() error { return nil }, failingHomes)
 
 	if _, err := f.Apply(noRecord); !errors.Is(err, boom) {
-		t.Fatalf("expected Apply to propagate homeDirs error, got %v", err)
+		t.Fatalf("expected Apply to propagate the accounts error, got %v", err)
 	}
 }
 
@@ -471,7 +475,7 @@ func TestSSHPermitRootLoginFixWithRefusesWithoutAnyAuthorizedKeys(t *testing.T) 
 	if err := os.WriteFile(path, []byte("Port 22\n"), 0o600); err != nil {
 		t.Fatalf("seeding sshd_config: %v", err)
 	}
-	noHomes := func() ([]string, error) { return []string{t.TempDir()}, nil }
+	noHomes := func() ([]account, error) { return []account{user(t.TempDir())}, nil }
 	f := sshPermitRootLoginFixWith(path, fakeSSHD(path), func() error { return nil }, noHomes)
 
 	if _, err := f.Apply(noRecord); err == nil {
@@ -500,7 +504,7 @@ func TestSSHPermitRootLoginFixWithAppliesWhenAuthorizedKeysPresent(t *testing.T)
 	if err := os.WriteFile(filepath.Join(sshDir, "authorized_keys"), []byte("ssh-ed25519 AAAA... user@host\n"), 0o600); err != nil {
 		t.Fatalf("writing authorized_keys: %v", err)
 	}
-	withHome := func() ([]string, error) { return []string{home}, nil }
+	withHome := func() ([]account, error) { return []account{user(home)}, nil }
 	f := sshPermitRootLoginFixWith(path, fakeSSHD(path), func() error { return nil }, withHome)
 
 	if _, err := f.Apply(noRecord); err != nil {
@@ -516,17 +520,17 @@ func TestSSHPermitRootLoginFixWithAppliesWhenAuthorizedKeysPresent(t *testing.T)
 	}
 }
 
-func TestSSHPermitRootLoginFixWithPropagatesHomeDirsError(t *testing.T) {
+func TestSSHPermitRootLoginFixWithPropagatesAccountsError(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sshd_config")
 	if err := os.WriteFile(path, []byte("Port 22\n"), 0o600); err != nil {
 		t.Fatalf("seeding sshd_config: %v", err)
 	}
 	boom := errors.New("boom")
-	failingHomes := func() ([]string, error) { return nil, boom }
+	failingHomes := func() ([]account, error) { return nil, boom }
 	f := sshPermitRootLoginFixWith(path, fakeSSHD(path), func() error { return nil }, failingHomes)
 
 	if _, err := f.Apply(noRecord); !errors.Is(err, boom) {
-		t.Fatalf("expected Apply to propagate homeDirs error, got %v", err)
+		t.Fatalf("expected Apply to propagate the accounts error, got %v", err)
 	}
 }
 
@@ -542,11 +546,11 @@ func TestSSHPermitRootLoginFixWithRefusesRootOnlyKeyWhenPasswordAuthAlreadyDisab
 	if err := os.WriteFile(path, []byte("PasswordAuthentication no\n"), 0o600); err != nil {
 		t.Fatalf("seeding sshd_config: %v", err)
 	}
-	// homeDirs mimics systemHomeDirectories: root's home is always
-	// present. It's never stat'd here since fallbackHomes
+	// rootOnly mimics systemAccounts: root is always
+	// present. Its home is never stat'd here since fallbackAccounts
 	// filters it out before any I/O, so this stays hermetic even though
 	// "/root" isn't a real, writable directory in the test environment.
-	rootOnly := func() ([]string, error) { return []string{"/root"}, nil }
+	rootOnly := func() ([]account, error) { return []account{rootAccount}, nil }
 	f := sshPermitRootLoginFixWith(path, fakeSSHD(path), func() error { return nil }, rootOnly)
 
 	if _, err := f.Apply(noRecord); err == nil {
@@ -568,7 +572,7 @@ func TestSSHPasswordAuthFixWithRefusesRootOnlyKeyWhenRootLoginAlreadyDisabled(t 
 	if err := os.WriteFile(path, []byte("PermitRootLogin no\n"), 0o600); err != nil {
 		t.Fatalf("seeding sshd_config: %v", err)
 	}
-	rootOnly := func() ([]string, error) { return []string{"/root"}, nil }
+	rootOnly := func() ([]account, error) { return []account{rootAccount}, nil }
 	f := sshPasswordAuthFixWith(path, fakeSSHD(path), func() error { return nil }, rootOnly)
 
 	if _, err := f.Apply(noRecord); err == nil {
@@ -596,7 +600,7 @@ func TestSSHPermitRootLoginFixWithAppliesWhenNonRootKeyPresentAndPasswordAuthAlr
 	if err := os.WriteFile(filepath.Join(sshDir, "authorized_keys"), []byte("ssh-ed25519 AAAA... admin@host\n"), 0o600); err != nil {
 		t.Fatalf("writing authorized_keys: %v", err)
 	}
-	homes := func() ([]string, error) { return []string{"/root", nonRootHome}, nil }
+	homes := func() ([]account, error) { return []account{rootAccount, user(nonRootHome)}, nil }
 	f := sshPermitRootLoginFixWith(path, fakeSSHD(path), func() error { return nil }, homes)
 
 	if _, err := f.Apply(noRecord); err != nil {
@@ -621,7 +625,7 @@ func TestSSHAuthorizedKeysGuard(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(sshDir, "authorized_keys"), []byte("ssh-ed25519 AAAA... root@host\n"), 0o600); err != nil {
 			t.Fatalf("writing authorized_keys: %v", err)
 		}
-		ok, err := sshAuthorizedKeysGuard("PasswordAuthentication yes\n", []string{home}, "PasswordAuthentication")
+		ok, err := sshAuthorizedKeysGuard("PasswordAuthentication yes\n"+defaultKeyLogin, []account{{name: "root", home: home, root: true}}, "PasswordAuthentication")
 		if err != nil {
 			t.Fatalf("sshAuthorizedKeysGuard: %v", err)
 		}
@@ -631,7 +635,7 @@ func TestSSHAuthorizedKeysGuard(t *testing.T) {
 	})
 
 	t.Run("other directive already no: requires a non-root key", func(t *testing.T) {
-		ok, err := sshAuthorizedKeysGuard("PasswordAuthentication no\n", []string{"/root"}, "PasswordAuthentication")
+		ok, err := sshAuthorizedKeysGuard("PasswordAuthentication no\n"+defaultKeyLogin, []account{rootAccount}, "PasswordAuthentication")
 		if err != nil {
 			t.Fatalf("sshAuthorizedKeysGuard: %v", err)
 		}
