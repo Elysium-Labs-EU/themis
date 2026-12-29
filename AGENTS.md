@@ -6,6 +6,8 @@ Any task that changes code ends with `task ci` passing. Add it as the last todo 
 
 See [STYLE.md](./STYLE.md) for the Go style guide.
 
+Read [docs/architecture.md](./docs/architecture.md) before adding a package, an audit source, a fix or an import between internal packages. It holds the design principles and says where new code goes.
+
 Before changing established design (the fix and rollback model, audit sources, CI gates), check `docs/adr/` with `task adr-find Q="concept"`. Record a new significant decision with the `adr` skill.
 
 ## One answer per host state
