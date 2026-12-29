@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/Elysium-Labs-EU/themis/internal/binpath"
+	"github.com/Elysium-Labs-EU/themis/internal/sshd"
 )
 
 // TestIntegrationSSHFixBeatsADropIn runs the SSH fixes against a temporary
@@ -62,14 +63,49 @@ func TestIntegrationSSHFixUndoesAnEditThatMatchAllBeats(t *testing.T) {
 // settings the way the lockout guard reads them.
 func TestIntegrationSSHFixLockoutGuard(t *testing.T) {
 	key := newHostKey(t)
-	// The fake sshd ignores Match blocks, but a real one applies Match all.
-	matchAll := []guardCase{
+	// The fake sshd knows Match User only.
+	otherMatches := []guardCase{
 		{"Match all, keys off", "Match all\nPubkeyAuthentication no\n", "HOME/.ssh/authorized_keys", "PubkeyAuthentication"},
 		{"Match all, a key is not enough", "Match all\nAuthenticationMethods publickey,password\n", "HOME/.ssh/authorized_keys", "AuthenticationMethods"},
 		{"Match all, other key files", "Match all\nAuthorizedKeysFile DIR/%u\n", "HOME/.ssh/authorized_keys", "authorized_keys"},
+		{"keys on for the host itself only", "PubkeyAuthentication no\nMatch Address 127.0.0.1,::1\nPubkeyAuthentication yes\n", "HOME/.ssh/authorized_keys", "PubkeyAuthentication"},
 	}
-	for _, tc := range slices.Concat(guardCases, matchAll) {
-		runGuardCase(t, tc, "HostKey "+key+"\n", realSSHD)
+	for _, tc := range slices.Concat(guardCases, otherMatches) {
+		runGuardCase(t, tc, "HostKey "+key+"\n", realSSHD, realSSHDFor)
+	}
+}
+
+// TestIntegrationSSHFixLockoutGuardSeesAGroup uses an account that exists,
+// because sshd looks up the groups itself.
+func TestIntegrationSSHFixLockoutGuardSeesAGroup(t *testing.T) {
+	key := newHostKey(t)
+	dir := t.TempDir()
+	seedFile(t, filepath.Join(dir, "nobody"), usableKey)
+	path := filepath.Join(dir, "sshd_config")
+	accounts := func() ([]account, error) { return []account{{name: "nobody", home: dir, root: false}}, nil }
+	own, err := runCmdOutput("id", "-gn", "nobody")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for group, refused := range map[string]bool{strings.TrimSpace(own): true, "root": false} {
+		seedFile(t, path, "HostKey "+key+"\nAuthorizedKeysFile "+dir+"/%u\nMatch Group "+group+"\nPubkeyAuthentication no\n")
+		_, err := sshPasswordAuthFixWith(path, realSSHD(path), realSSHDFor(path), noReload, accounts).Apply(noRecord)
+		if got := err != nil && strings.Contains(err.Error(), "PubkeyAuthentication"); got != refused || !refused && err != nil {
+			t.Errorf("Match Group %s: Apply = %v, want refused = %v", group, err, refused)
+		}
+	}
+}
+
+// TestIntegrationSSHFixReadsTheHostConfigForAUser runs the reader the program
+// uses. It only reads.
+func TestIntegrationSSHFixReadsTheHostConfigForAUser(t *testing.T) {
+	newHostKey(t)
+	config, err := readSSHDFor("root")
+	if err != nil {
+		t.Fatalf("readSSHDFor: %v", err)
+	}
+	if _, found := sshd.Value(config, "AuthorizedKeysFile"); !found {
+		t.Errorf("no AuthorizedKeysFile in:\n%s", config)
 	}
 }
 
@@ -77,6 +113,12 @@ func realSSHD(path string) sshdReader {
 	return func() (string, error) {
 		out, err := binpath.Output(context.Background(), "sshd", "-T", "-f", path)
 		return string(out), err
+	}
+}
+
+func realSSHDFor(path string) userSSHDReader {
+	return func(user string) (string, error) {
+		return sshd.EffectiveConfigFor(context.Background(), path, user)
 	}
 }
 

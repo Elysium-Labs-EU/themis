@@ -76,7 +76,7 @@ func fileState(path string) string {
 	return "content:" + string(content)
 }
 
-func sshKillHost(build func(path string, effective sshdReader, reload func() error, accounts accountsReader) Fix) func(*testing.T) killHost {
+func sshKillHost(build func(path string, effective sshdReader, forUser userSSHDReader, reload func() error, accounts accountsReader) Fix) func(*testing.T) killHost {
 	return func(t *testing.T) killHost {
 		home := t.TempDir()
 		if err := os.Mkdir(filepath.Join(home, ".ssh"), 0o700); err != nil {
@@ -88,7 +88,7 @@ func sshKillHost(build func(path string, effective sshdReader, reload func() err
 		return killHost{
 			fix: func(k *killer) Fix {
 				reload := k.run(func(string, ...string) error { return nil })
-				return build(path, fakeSSHD(path), func() error { return reload("reload") }, func() ([]account, error) { return []account{user(home)}, nil })
+				return build(path, fakeSSHD(path), fakeSSHDFor(path), func() error { return reload("reload") }, func() ([]account, error) { return []account{user(home)}, nil })
 			},
 			state: func() string { return fileState(path) },
 		}

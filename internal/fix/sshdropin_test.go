@@ -91,13 +91,13 @@ func TestSSHLockoutGuardSeesADropIn(t *testing.T) {
 	rootOnly := func() ([]account, error) { return []account{rootAccount}, nil }
 	path, _ := seedDropIn(t, "", "PermitRootLogin no\n")
 	original := readString(t, path)
-	if _, err := sshPasswordAuthFixWith(path, fakeSSHD(path), noReload, rootOnly).Apply(noRecord); err == nil || !strings.Contains(err.Error(), "refusing") {
+	if _, err := sshPasswordAuthFixWith(path, fakeSSHD(path), fakeSSHDFor(path), noReload, rootOnly).Apply(noRecord); err == nil || !strings.Contains(err.Error(), "refusing") {
 		t.Errorf("Apply error = %v, want a refusal", err)
 	}
 	assertContent(t, path, original)
 
 	failing := func() (string, error) { return "", errors.New("boom") }
-	if _, err := sshPermitRootLoginFixWith(path, failing, noReload, rootOnly).Apply(noRecord); err == nil {
+	if _, err := sshPermitRootLoginFixWith(path, failing, fakeSSHDFor(path), noReload, rootOnly).Apply(noRecord); err == nil {
 		t.Error("Apply went ahead without knowing the other setting")
 	}
 	assertContent(t, path, original)

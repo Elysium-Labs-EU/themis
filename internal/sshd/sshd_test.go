@@ -1,6 +1,7 @@
 package sshd
 
 import (
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -110,5 +111,26 @@ func TestAuthorizedKeysPaths(t *testing.T) {
 				t.Errorf("AuthorizedKeysPaths = %v, %v; want an error naming AuthorizedKeysFile", got, err)
 			}
 		})
+	}
+}
+
+func TestUserArgs(t *testing.T) {
+	// 192.0.2.0/24 is reserved for documentation: no operator connects from it,
+	// and no exception for the host itself applies.
+	const spec = "user=alice,host=192.0.2.1,addr=192.0.2.1"
+	if got, want := userArgs("", "alice"), []string{"-T", "-C", spec}; !slices.Equal(got, want) {
+		t.Errorf("userArgs = %q, want %q", got, want)
+	}
+	if got, want := userArgs("/tmp/c", "alice"), []string{"-T", "-C", spec, "-f", "/tmp/c"}; !slices.Equal(got, want) {
+		t.Errorf("userArgs with a config = %q, want %q", got, want)
+	}
+}
+
+// It fails the same way with and without sshd on the host.
+func TestEffectiveConfigForNamesTheUserItFailedFor(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing")
+	config, err := EffectiveConfigFor(t.Context(), missing, "alice")
+	if err == nil || config != "" || !strings.Contains(err.Error(), "alice") {
+		t.Errorf("EffectiveConfigFor = %q, %v; want an error naming alice", config, err)
 	}
 }
