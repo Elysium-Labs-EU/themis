@@ -94,6 +94,9 @@ jobs:
       - name: Run osquery integration tests as root
         run: go test ./internal/osquery/ -tags integration -v -count=1 -exec "sudo env THEMIS_INTEGRATION_REQUIRE=1"
 
+      - name: Run the sshd integration tests of the SSH fixes as root
+        run: go test ./internal/fix/ -run '^TestIntegrationSSHFix' -tags integration -v -count=1 -exec "sudo env THEMIS_INTEGRATION_REQUIRE=1"
+
   signing-key-sync:
     name: Signing Key Sync
     runs-on: ubuntu-latest

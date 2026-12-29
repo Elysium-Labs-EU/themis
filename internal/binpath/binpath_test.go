@@ -1,6 +1,7 @@
 package binpath
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -98,5 +99,25 @@ func TestEnvironAddsPathWhenAbsent(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("expected PATH=%s in %v", SanitizedPath, got)
+	}
+}
+
+func TestOutputReturnsStdoutOnly(t *testing.T) {
+	got, err := Output(t.Context(), "sh", "-c", "echo out; echo noise >&2; echo $PATH")
+	if err != nil {
+		t.Fatalf("Output: %v", err)
+	}
+	if want := "out\n" + SanitizedPath + "\n"; string(got) != want {
+		t.Errorf("Output = %q, want %q", got, want)
+	}
+}
+
+func TestOutputErrors(t *testing.T) {
+	_, err := Output(t.Context(), "sh", "-c", "echo 'line 4: bad' >&2; echo terminating >&2; exit 3")
+	if err == nil || !strings.Contains(err.Error(), "exit status 3: line 4: bad; terminating") {
+		t.Errorf("error = %v, want the exit status and stderr on one line", err)
+	}
+	if _, err := Output(t.Context(), "definitely-not-a-real-binary-xyz123"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("error = %v, want ErrNotFound", err)
 	}
 }

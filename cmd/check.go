@@ -157,7 +157,10 @@ func fixSummary(fixes []checkreport.Fix) string {
 	parts := make([]string, 0, len(fixes))
 	for _, f := range fixes {
 		icon := ui.FixIcon("○ apply", ui.StatusPending)
-		if f.Satisfied {
+		switch {
+		case f.Unverified != "":
+			icon = ui.FixIcon("? not verified", ui.StatusWarned)
+		case f.Satisfied:
 			icon = ui.FixIcon("✓ fixed", ui.StatusSatisfied)
 		}
 		parts = append(parts, f.TestID+" "+icon)
@@ -210,6 +213,9 @@ func printFindingBlock(out io.Writer, f *checkreport.Finding) {
 	}
 	if len(f.Fixes) > 0 {
 		_, _ = fmt.Fprintf(out, "  %s %s\n", ui.TextMuted.Render("themis fix:"), fixSummary(f.Fixes))
+		for _, fx := range f.Fixes {
+			printUnverifiedReason(out, fx.Unverified)
+		}
 	}
 	if len(f.Sources) > 1 {
 		extra := make([]string, len(f.Sources)-1)
@@ -305,17 +311,29 @@ func printUnmatchedFixes(out io.Writer, unmatched []checkreport.Fix) {
 		if len(f.Skipped) > 0 {
 			status = ui.FixIcon("○ waiting", ui.StatusWarned)
 		}
+		if f.Unverified != "" {
+			status = ui.FixIcon("? not verified", ui.StatusWarned)
+		}
 		_, _ = fmt.Fprintf(out, "  %s %s — %s\n", status, f.TestID, f.Description)
+		printUnverifiedReason(out, f.Unverified)
 		for _, reason := range f.Skipped {
 			_, _ = fmt.Fprintf(out, "      %s\n", sanitizeForTerminal(reason))
 		}
-		if !f.Satisfied && len(f.Skipped) == 0 {
+		if !f.Satisfied && len(f.Skipped) == 0 && f.Unverified == "" {
 			command := "themis apply"
 			if f.ApplyFlag != "" {
 				command += " --" + f.ApplyFlag
 			}
 			_, _ = fmt.Fprintf(out, "      run %s\n", ui.TextCommand.Render(command))
 		}
+	}
+}
+
+// printUnverifiedReason shows why a fix could not be checked. No-op when it
+// could.
+func printUnverifiedReason(out io.Writer, reason string) {
+	if reason != "" {
+		_, _ = fmt.Fprintf(out, "      could not be checked: %s\n", sanitizeForTerminal(reason))
 	}
 }
 

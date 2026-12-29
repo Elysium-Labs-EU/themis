@@ -6,12 +6,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Elysium-Labs-EU/themis/internal/nginx"
 )
 
 func sshPair(path string) (passwd, root Fix) {
 	reload := func() error { return nil }
-	passwd = sshDisableDirectiveFixAt("SSH-7408-PASSWDAUTH", "t", path, reload, "PasswordAuthentication")
-	root = sshDisableDirectiveFixAt("SSH-7408-ROOTLOGIN", "t", path, reload, "PermitRootLogin")
+	passwd = sshDisableDirectiveFixAt("SSH-7408-PASSWDAUTH", "t", path, fakeSSHD(path), reload, "PasswordAuthentication")
+	root = sshDisableDirectiveFixAt("SSH-7408-ROOTLOGIN", "t", path, fakeSSHD(path), reload, "PermitRootLogin")
 	return passwd, root
 }
 
@@ -109,6 +111,33 @@ func TestSSHRerunOverWholeFileState(t *testing.T) {
 	assertContent(t, path, original)
 }
 
+// Records written before the line moved to the top hold a block at the end.
+func TestSSHRollbackOfABlockAtTheEnd(t *testing.T) {
+	const original = "PermitRootLogin yes\nPort 22"
+	const commented = "#PermitRootLogin yes (themis#1)"
+	const block = "\n# Added by themis (themis#2)\nPermitRootLogin no"
+	path := filepath.Join(t.TempDir(), "sshd_config")
+	seedFile(t, path, commented+"\nPort 22"+block)
+	recorded, err := encodeSSHDRecord(sshdRecord{
+		Changes:  []nginx.Change{{Old: "PermitRootLogin yes", New: commented}, {New: block}},
+		Original: nil, // only the edits are recorded
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	passwd, root := sshPair(path)
+	passwdData := mustApply(t, passwd, nil)
+
+	assertRevertWarn(t, root, recorded, false)
+	if err := root.Revert(recorded); err != nil {
+		t.Fatalf("Revert of the old record: %v", err)
+	}
+	if err := passwd.Revert(passwdData); err != nil {
+		t.Fatalf("Revert of the new record: %v", err)
+	}
+	assertContent(t, path, original)
+}
+
 func TestSSHRollbackKeepsLayout(t *testing.T) {
 	for name, original := range map[string]string{
 		"no trailing newline": "Port 22",
@@ -143,7 +172,7 @@ func TestSSHRevertReloadFailureCanBeRetried(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sshd_config")
 	seedFile(t, path, original)
 	var reloadErr error
-	f := sshDisableDirectiveFixAt("T", "t", path, func() error { return reloadErr }, "PermitRootLogin")
+	f := sshDisableDirectiveFixAt("T", "t", path, fakeSSHD(path), func() error { return reloadErr }, "PermitRootLogin")
 	data := mustApply(t, f, nil)
 	applied := readString(t, path)
 

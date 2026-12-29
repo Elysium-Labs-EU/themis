@@ -10,6 +10,8 @@ type Recorder func(revertData []byte) error
 // Fix describes one hardening action: how to detect current state, apply
 // the fix, and revert it using the data Apply returned.
 type Fix struct {
+	// Check errors when it cannot establish the state. Callers then report
+	// the fix as unverified: not satisfied, and not to be applied.
 	Check func() (satisfied bool, err error)
 	// Apply calls record before every change it makes to the host, with the
 	// revert data that undoes it. It returns the final revert data, which

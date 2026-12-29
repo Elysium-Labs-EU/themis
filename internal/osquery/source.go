@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Elysium-Labs-EU/themis/internal/audit"
+	"github.com/Elysium-Labs-EU/themis/internal/sshd"
 	"github.com/Elysium-Labs-EU/themis/internal/state"
 )
 
@@ -17,7 +18,7 @@ import (
 // without a real osqueryi binary.
 type queryFunc func(ctx context.Context, sql string) ([]Row, error)
 
-// sshdFunc returns sshd's effective config, as SSHDEffectiveConfig does.
+// sshdFunc returns sshd's effective config, as sshd.EffectiveConfig does.
 type sshdFunc func(ctx context.Context) (string, error)
 
 // Source detects drift: themis fixes that a prior `themis apply` run
@@ -45,7 +46,7 @@ type Source struct {
 // overrides state.DefaultPath — pass "" in production to use the
 // default.
 func NewSource(statePath string) Source {
-	return Source{statePath: statePath, installed: Installed, query: Query, sshd: SSHDEffectiveConfig}
+	return Source{statePath: statePath, installed: Installed, query: Query, sshd: sshd.EffectiveConfig}
 }
 
 // init registers osquery in the audit source registry so the command
@@ -143,7 +144,7 @@ func (s Source) sshFindings(ctx context.Context, applied map[string]time.Time) [
 // sshFinding decides whether c still holds in effective, the output of
 // `sshd -T`. It returns nil when it does. Pure — no I/O.
 func sshFinding(c SSHDriftCheck, appliedAt time.Time, effective string) *audit.Finding {
-	value, found := sshdValue(effective, c.Keyword)
+	value, found := sshd.Value(effective, c.Keyword)
 	var f audit.Finding
 	switch {
 	case !found:
@@ -151,9 +152,7 @@ func sshFinding(c SSHDriftCheck, appliedAt time.Time, effective string) *audit.F
 	case strings.EqualFold(value, "no"):
 		return nil
 	default:
-		f = driftFinding(c.TestID, c.Description, appliedAt, fmt.Sprintf(
-			"sshd now uses %q; if `themis apply` does not change this, look for %s in a file that sshd_config includes",
-			c.Keyword+" "+value, c.Keyword))
+		f = driftFinding(c.TestID, c.Description, appliedAt, fmt.Sprintf("sshd now uses %q", c.Keyword+" "+value))
 	}
 	return &f
 }

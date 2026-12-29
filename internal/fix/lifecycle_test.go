@@ -309,7 +309,6 @@ func TestAutoUpdatesRevertWarnDetectsPostApplyDrift(t *testing.T) {
 }
 
 func TestFirewallFixLifecycle(t *testing.T) {
-	sshdPath := filepath.Join(t.TempDir(), "sshd_config") // absent → defaults to port 22
 	active := false
 	installed := false
 	sshAllowed := false
@@ -333,7 +332,7 @@ func TestFirewallFixLifecycle(t *testing.T) {
 		}
 		return out, nil
 	}
-	f := firewallDefaultDenyFixWith(sshdPath, run, outRun, func(string) bool { return installed })
+	f := firewallDefaultDenyFixWith(port22, run, outRun, func(string) bool { return installed })
 
 	if ok, err := f.Check(); err != nil || ok {
 		t.Fatalf("pre-apply Check = %v, %v; want false, nil", ok, err)
@@ -371,7 +370,7 @@ func TestFirewallApplyAllowsConfiguredSSHDPort(t *testing.T) {
 		return nil
 	}
 	outRun := func(string, ...string) (string, error) { return "", errors.New("ufw not running") }
-	f := firewallDefaultDenyFixWith(sshdPath, run, outRun, func(string) bool { return true })
+	f := firewallDefaultDenyFixWith(fakePorts(sshdPath), run, outRun, func(string) bool { return true })
 
 	data, err := f.Apply(noRecord)
 	if err != nil {
@@ -391,7 +390,6 @@ func TestFirewallApplyAllowsConfiguredSSHDPort(t *testing.T) {
 }
 
 func TestFirewallApplySkipsPortsAlreadyAllowed(t *testing.T) {
-	sshdPath := filepath.Join(t.TempDir(), "sshd_config")
 	var allowCalls []string
 	run := func(name string, args ...string) error {
 		joined := name + " " + strings.Join(args, " ")
@@ -404,7 +402,7 @@ func TestFirewallApplySkipsPortsAlreadyAllowed(t *testing.T) {
 	outRun := func(string, ...string) (string, error) {
 		return "Status: inactive\nOpenSSH                    ALLOW IN    Anywhere\n", nil
 	}
-	f := firewallDefaultDenyFixWith(sshdPath, run, outRun, func(string) bool { return true })
+	f := firewallDefaultDenyFixWith(port22, run, outRun, func(string) bool { return true })
 
 	data, err := f.Apply(noRecord)
 	if err != nil {
@@ -423,7 +421,6 @@ func TestFirewallApplySkipsPortsAlreadyAllowed(t *testing.T) {
 }
 
 func TestFirewallApplyInstallFailure(t *testing.T) {
-	sshdPath := filepath.Join(t.TempDir(), "sshd_config")
 	run := func(name string, args ...string) error {
 		if strings.Contains(name+" "+strings.Join(args, " "), "apt-get install") {
 			return errors.New("install failed")
@@ -431,7 +428,7 @@ func TestFirewallApplyInstallFailure(t *testing.T) {
 		return nil
 	}
 	outRun := func(string, ...string) (string, error) { return "", nil }
-	f := firewallDefaultDenyFixWith(sshdPath, run, outRun, func(string) bool { return false })
+	f := firewallDefaultDenyFixWith(port22, run, outRun, func(string) bool { return false })
 	if _, err := f.Apply(noRecord); err == nil {
 		t.Fatal("expected Apply to fail when install fails")
 	}
@@ -442,7 +439,6 @@ func TestFirewallApplyInstallFailure(t *testing.T) {
 // was already added must not discard the already-known revert data, or a
 // later `themis rollback` could never remove the rule Apply added.
 func TestFirewallApplyLateFailureReturnsRevertData(t *testing.T) {
-	sshdPath := filepath.Join(t.TempDir(), "sshd_config") // absent → defaults to port 22
 	var deleted []string
 	run := func(name string, args ...string) error {
 		joined := name + " " + strings.Join(args, " ")
@@ -457,7 +453,7 @@ func TestFirewallApplyLateFailureReturnsRevertData(t *testing.T) {
 	outRun := func(string, ...string) (string, error) {
 		return "Status: active\nDefault: allow (incoming), allow (outgoing)\n", nil
 	}
-	f := firewallDefaultDenyFixWith(sshdPath, run, outRun, func(string) bool { return true })
+	f := firewallDefaultDenyFixWith(port22, run, outRun, func(string) bool { return true })
 
 	data, err := f.Apply(noRecord)
 	if err == nil {
@@ -484,7 +480,6 @@ func TestFirewallApplyLateFailureReturnsRevertData(t *testing.T) {
 }
 
 func TestFirewallRevertRestoresPriorPolicy(t *testing.T) {
-	sshdPath := filepath.Join(t.TempDir(), "sshd_config")
 	var restored string
 	var deleted []string
 	run := func(name string, args ...string) error {
@@ -503,7 +498,7 @@ func TestFirewallRevertRestoresPriorPolicy(t *testing.T) {
 	outRun := func(string, ...string) (string, error) {
 		return "Status: active\nDefault: allow (incoming), allow (outgoing)\n", nil
 	}
-	f := firewallDefaultDenyFixWith(sshdPath, run, outRun, func(string) bool { return true })
+	f := firewallDefaultDenyFixWith(port22, run, outRun, func(string) bool { return true })
 	data, err := f.Apply(noRecord)
 	if err != nil {
 		t.Fatalf("Apply: %v", err)

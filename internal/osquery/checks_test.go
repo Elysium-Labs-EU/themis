@@ -5,20 +5,6 @@ import (
 	"testing"
 )
 
-func TestSSHDValueReadsTheKeywordOnly(t *testing.T) {
-	effective := "port 22\npermitrootlogin without-password\npasswordauthentication no\n"
-
-	if v, found := sshdValue(effective, "permitrootlogin"); !found || v != "without-password" {
-		t.Errorf("permitrootlogin = %q, %v", v, found)
-	}
-	if v, found := sshdValue(effective, "passwordauthentication"); !found || v != "no" {
-		t.Errorf("passwordauthentication = %q, %v", v, found)
-	}
-	if v, found := sshdValue(effective, "permit"); found {
-		t.Errorf("a keyword prefix matched %q", v)
-	}
-}
-
 func TestSysctlsHoldWhenAllDesiredValuesMatch(t *testing.T) {
 	rows := make([]Row, 0, len(sysctlDesired))
 	for name, value := range sysctlDesired {
