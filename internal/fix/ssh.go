@@ -18,6 +18,14 @@ const sshdConfigPath = "/etc/ssh/sshd_config"
 // Tests inject a fake.
 type sshdReader func() (string, error)
 
+// userSSHDReader returns the config sshd uses for one account, as
+// sshd.EffectiveConfigFor does. Tests inject a fake.
+type userSSHDReader func(user string) (string, error)
+
+func readSSHDFor(user string) (string, error) {
+	return sshd.EffectiveConfigFor(context.Background(), "", user)
+}
+
 func readSSHD() (string, error) {
 	effective, err := sshd.EffectiveConfig(context.Background())
 	if err != nil {
@@ -37,7 +45,7 @@ func sshdDisabled(effective, key string) (bool, error) {
 }
 
 func sshPermitRootLoginFix() Fix {
-	return sshPermitRootLoginFixWith(sshdConfigPath, readSSHD, reloadSSHD, systemAccounts)
+	return sshPermitRootLoginFixWith(sshdConfigPath, readSSHD, readSSHDFor, reloadSSHD, systemAccounts)
 }
 
 // sshPermitRootLoginFixWith builds the SSH-7408-ROOTLOGIN fix with path,
@@ -47,12 +55,12 @@ func sshPermitRootLoginFix() Fix {
 // root login with no usable key left anywhere would lock out a
 // root-key-only host, since PermitRootLogin no blocks root SSH access
 // entirely, key or password.
-func sshPermitRootLoginFixWith(path string, effective sshdReader, reload func() error, accounts accountsReader) Fix {
+func sshPermitRootLoginFixWith(path string, effective sshdReader, forUser userSSHDReader, reload func() error, accounts accountsReader) Fix {
 	f := sshDisableDirectiveFixAt("SSH-7408-ROOTLOGIN", "disable SSH root login (PermitRootLogin no)", path, effective, reload, "PermitRootLogin")
 	f.LynisID = "SSH-7408"
 	applyDirective := f.Apply
 	f.Apply = func(record Recorder) ([]byte, error) {
-		ok, err := sshLockoutGuardOK(effective, accounts, "PasswordAuthentication")
+		ok, err := sshLockoutGuardOK(effective, forUser, accounts, "PasswordAuthentication")
 		if err != nil {
 			return nil, fmt.Errorf("refusing to disable SSH root login: %w", err)
 		}
@@ -65,18 +73,18 @@ func sshPermitRootLoginFixWith(path string, effective sshdReader, reload func() 
 }
 
 func sshPasswordAuthFix() Fix {
-	return sshPasswordAuthFixWith(sshdConfigPath, readSSHD, reloadSSHD, systemAccounts)
+	return sshPasswordAuthFixWith(sshdConfigPath, readSSHD, readSSHDFor, reloadSSHD, systemAccounts)
 }
 
 // sshPasswordAuthFixWith builds the SSH-7408-PASSWDAUTH fix with path,
 // reload, and accounts parameterized for testability (mirrors
 // sshDisableDirectiveFixAt's rationale below).
-func sshPasswordAuthFixWith(path string, effective sshdReader, reload func() error, accounts accountsReader) Fix {
+func sshPasswordAuthFixWith(path string, effective sshdReader, forUser userSSHDReader, reload func() error, accounts accountsReader) Fix {
 	f := sshDisableDirectiveFixAt("SSH-7408-PASSWDAUTH", "disable SSH password authentication (PasswordAuthentication no)", path, effective, reload, "PasswordAuthentication")
 	f.LynisID = "SSH-7408"
 	applyDirective := f.Apply
 	f.Apply = func(record Recorder) ([]byte, error) {
-		ok, err := sshLockoutGuardOK(effective, accounts, "PermitRootLogin")
+		ok, err := sshLockoutGuardOK(effective, forUser, accounts, "PermitRootLogin")
 		if err != nil {
 			return nil, fmt.Errorf("refusing to disable SSH password authentication: %w", err)
 		}
@@ -97,7 +105,7 @@ func sshPasswordAuthFixWith(path string, effective sshdReader, reload func() err
 // applies every unsatisfied fix in one sequential pass, writing each
 // change to disk immediately, so whichever of the two runs second always
 // observes the first one's already-persisted directive (see F-015).
-func sshLockoutGuardOK(effective sshdReader, accounts accountsReader, otherDirective string) (bool, error) {
+func sshLockoutGuardOK(effective sshdReader, forUser userSSHDReader, accounts accountsReader, otherDirective string) (bool, error) {
 	config, err := effective()
 	if err != nil {
 		return false, err
@@ -106,7 +114,7 @@ func sshLockoutGuardOK(effective sshdReader, accounts accountsReader, otherDirec
 	if err != nil {
 		return false, fmt.Errorf("listing accounts: %w", err)
 	}
-	return sshAuthorizedKeysGuard(config, all, otherDirective)
+	return sshAuthorizedKeysGuard(config, forUser, all, otherDirective)
 }
 
 // sshAuthorizedKeysGuard reports whether it is safe to disable the SSH-
@@ -119,18 +127,14 @@ func sshLockoutGuardOK(effective sshdReader, accounts accountsReader, otherDirec
 // root) keeps the host reachable, and the guard requires one. Otherwise
 // the sibling directive is still permissive, so any account's key
 // (including root's) is an adequate fallback, mirroring the simpler
-// single-fix guard. A key counts only if sshd accepts it as the sole proof
-// and reads the file it is in. A setting that rules this out, or that leaves
-// it unclear, is an error.
-func sshAuthorizedKeysGuard(effective string, accounts []account, otherDirective string) (bool, error) {
+// single-fix guard. sshd is then asked about each of those accounts, because a
+// Match block can change the settings for one of them.
+func sshAuthorizedKeysGuard(effective string, forUser userSSHDReader, accounts []account, otherDirective string) (bool, error) {
 	usable, err := fallbackAccounts(effective, accounts, otherDirective)
 	if err != nil {
 		return false, err
 	}
-	if err := sshd.KeyLogin(effective); err != nil {
-		return false, err
-	}
-	return usableKeyExists(effective, usable)
+	return usableKeyExists(forUser, usable)
 }
 
 // fallbackAccounts returns the accounts whose keys still give a way in: all of
@@ -198,26 +202,58 @@ func hasUsableAuthorizedKey(content string) bool {
 	return false
 }
 
-// usableKeyExists reports whether any of accounts has a usable key in a file
-// sshd reads for it — i.e. at least one real, unrestricted key, not just a
-// comment-only file or a restricted ("command=..."-style) key.
+// usableKeyExists reports whether any of accounts can log in with a key alone.
+// An account whose settings rule that out, or leave it unclear, does not count.
+// If none is left, the error says why the first of those did not.
 // Guards sshPasswordAuthFix and sshPermitRootLoginFix: disabling either
 // without this would risk permanently locking out accounts that have no
 // usable fallback, since there is no recovery short of console access.
-func usableKeyExists(effective string, accounts []account) (bool, error) {
+func usableKeyExists(forUser userSSHDReader, accounts []account) (bool, error) {
+	var blocked error
 	for _, a := range accounts {
-		paths, err := sshd.AuthorizedKeysPaths(effective, a.name, a.home)
+		ok, err := hasKeyLogin(forUser, a)
+		if ok {
+			return true, nil
+		}
+		if err != nil && blocked == nil {
+			blocked = fmt.Errorf("%s: %w", a.name, err)
+		}
+	}
+	return false, blocked
+}
+
+// hasKeyLogin reports whether a has a usable key in a file sshd reads for it —
+// i.e. at least one real, unrestricted key, not just a comment-only file or a
+// restricted ("command=..."-style) key. It returns an error if sshd would not
+// let a in with such a key, or if that is unclear.
+func hasKeyLogin(forUser userSSHDReader, a account) (bool, error) {
+	config, err := forUser(a.name)
+	if err != nil {
+		return false, err
+	}
+	if a.root {
+		off, offErr := sshdDisabled(config, "PermitRootLogin")
+		if offErr != nil {
+			return false, offErr
+		}
+		if off {
+			return false, errors.New("PermitRootLogin is no")
+		}
+	}
+	if keyErr := sshd.KeyLogin(config); keyErr != nil {
+		return false, keyErr
+	}
+	paths, err := sshd.AuthorizedKeysPaths(config, a.name, a.home)
+	if err != nil {
+		return false, err
+	}
+	for _, path := range paths {
+		content, existed, err := ReadFileOrEmpty(path)
 		if err != nil {
 			return false, err
 		}
-		for _, path := range paths {
-			content, existed, err := ReadFileOrEmpty(path)
-			if err != nil {
-				return false, err
-			}
-			if existed && hasUsableAuthorizedKey(string(content)) {
-				return true, nil
-			}
+		if existed && hasUsableAuthorizedKey(string(content)) {
+			return true, nil
 		}
 	}
 	return false, nil

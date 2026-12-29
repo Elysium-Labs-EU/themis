@@ -112,3 +112,15 @@ func TestAuthorizedKeysPaths(t *testing.T) {
 		})
 	}
 }
+
+func TestUserArgs(t *testing.T) {
+	// 192.0.2.0/24 is reserved for documentation: no operator connects from it,
+	// and no exception for the host itself applies.
+	const spec = "user=alice,host=192.0.2.1,addr=192.0.2.1"
+	if got, want := userArgs("", "alice"), []string{"-T", "-C", spec}; !slices.Equal(got, want) {
+		t.Errorf("userArgs = %q, want %q", got, want)
+	}
+	if got, want := userArgs("/tmp/c", "alice"), []string{"-T", "-C", spec, "-f", "/tmp/c"}; !slices.Equal(got, want) {
+		t.Errorf("userArgs with a config = %q, want %q", got, want)
+	}
+}

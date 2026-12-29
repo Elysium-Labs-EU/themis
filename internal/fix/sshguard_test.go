@@ -1,6 +1,7 @@
 package fix
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -35,15 +36,22 @@ var guardCases = []guardCase{
 	{"one file for every account", "AuthorizedKeysFile DIR/all\n", "DIR/all", "AuthorizedKeysFile"},
 	{"one file for every account beside alice's own", "AuthorizedKeysFile .ssh/authorized_keys DIR/all\n", "HOME/.ssh/authorized_keys", "AuthorizedKeysFile"},
 	{"key file that cannot be read", "", "HOME/.ssh/authorized_keys/file", "is a directory"},
+
+	{"keys off for alice", "Match User alice\nPubkeyAuthentication no\n", "HOME/.ssh/authorized_keys", "alice: sshd accepts no keys, PubkeyAuthentication"},
+	{"a key is not enough for alice", "Match User alice\nAuthenticationMethods publickey,password\n", "HOME/.ssh/authorized_keys", "AuthenticationMethods"},
+	{"other key file for alice, key in the global one", "Match User alice\nAuthorizedKeysFile DIR/%u\n", "HOME/.ssh/authorized_keys", "authorized_keys"},
+	{"other key file for alice, key in it", "Match User alice\nAuthorizedKeysFile DIR/%u\n", "DIR/alice", ""},
+	{"keys on for alice only", "PubkeyAuthentication no\nMatch User alice\nPubkeyAuthentication yes\n", "HOME/.ssh/authorized_keys", ""},
+	{"keys off for bob", "Match User bob\nPubkeyAuthentication no\n", "HOME/.ssh/authorized_keys", ""},
 }
 
 // runGuardCase applies both SSH fixes to the host of tc, each on its own, with
 // the login that the other one manages still on and already off.
-func runGuardCase(t *testing.T, tc guardCase, header string, effective func(path string) sshdReader) {
+func runGuardCase(t *testing.T, tc guardCase, header string, effective func(path string) sshdReader, forUser func(path string) userSSHDReader) {
 	t.Helper()
 	for _, run := range []struct {
 		name  string
-		build func(string, sshdReader, func() error, accountsReader) Fix
+		build func(string, sshdReader, userSSHDReader, func() error, accountsReader) Fix
 		other string
 	}{
 		{"root login, passwords on", sshPermitRootLoginFixWith, "PasswordAuthentication yes\n"},
@@ -67,7 +75,7 @@ func runGuardCase(t *testing.T, tc guardCase, header string, effective func(path
 				return []account{{name: "root", home: t.TempDir(), root: true}, user(home)}, nil
 			}
 
-			f := run.build(path, effective(path), noReload, accounts)
+			f := run.build(path, effective(path), forUser(path), noReload, accounts)
 			data, err := f.Apply(noRecord)
 			if tc.refusal == "" {
 				if err != nil {
@@ -86,13 +94,14 @@ func runGuardCase(t *testing.T, tc guardCase, header string, effective func(path
 
 func TestSSHLockoutGuardFollowsSSHDsKeySettings(t *testing.T) {
 	for _, tc := range guardCases {
-		runGuardCase(t, tc, "", fakeSSHD)
+		runGuardCase(t, tc, "", fakeSSHD, fakeSSHDFor)
 	}
 }
 
-// The key of a root account is not a way in once root login is off. toor is a
-// second account with user id 0, which PermitRootLogin blocks as well.
-func TestSSHLockoutGuardIgnoresTheKeyOfARootAccount(t *testing.T) {
+// The key of a root account is not a way in once the other login is off, or
+// when a Match block shuts that account out. toor is a second account with
+// user id 0, which PermitRootLogin blocks as well.
+func TestSSHLockoutGuardIgnoresTheKeyOfABlockedRootAccount(t *testing.T) {
 	for _, name := range []string{"root", "toor"} {
 		t.Run(name, func(t *testing.T) { testGuardIgnoresKeyOf(t, name) })
 	}
@@ -100,20 +109,89 @@ func TestSSHLockoutGuardIgnoresTheKeyOfARootAccount(t *testing.T) {
 
 func testGuardIgnoresKeyOf(t *testing.T, name string) {
 	t.Helper()
-	dir := t.TempDir()
-	seedFile(t, filepath.Join(dir, name), usableKey)
-	path := filepath.Join(t.TempDir(), "sshd_config")
-	accounts := []account{rootAccount, {name: "toor", home: "/home/toor", root: true}, user(t.TempDir())}
-	apply := func(config string) error {
-		seedFile(t, path, "AuthorizedKeysFile "+dir+"/%u\n"+config)
-		_, err := sshPasswordAuthFixWith(path, fakeSSHD(path), noReload, func() ([]account, error) { return accounts, nil }).Apply(noRecord)
-		return err
-	}
+	const bothOn = "PermitRootLogin yes\nPasswordAuthentication yes\n"
+	blocked := name + ": PermitRootLogin"
+	for _, tc := range []struct {
+		name, config string
+		build        func(string, sshdReader, userSSHDReader, func() error, accountsReader) Fix
+		refusal      string
+	}{
+		{"passwords, root login on", bothOn, sshPasswordAuthFixWith, ""},
+		{"passwords, root login off", "PermitRootLogin no\n", sshPasswordAuthFixWith, "no non-root account"},
+		{"passwords, account shut out", bothOn + "Match User " + name + "\nPermitRootLogin no\n", sshPasswordAuthFixWith, blocked},
+		{"passwords, account let in", bothOn + "Match User " + name + "\nPermitRootLogin prohibit-password\n", sshPasswordAuthFixWith, ""},
+		{"root login, passwords on", bothOn, sshPermitRootLoginFixWith, ""},
+		{"root login, passwords off", "PasswordAuthentication no\n", sshPermitRootLoginFixWith, "no non-root account"},
+		{"root login, account shut out", bothOn + "Match User " + name + "\nPermitRootLogin no\n", sshPermitRootLoginFixWith, blocked},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			seedFile(t, filepath.Join(dir, name), usableKey)
+			path := filepath.Join(t.TempDir(), "sshd_config")
+			original := "AuthorizedKeysFile " + dir + "/%u\n" + tc.config
+			seedFile(t, path, original)
+			accounts := func() ([]account, error) {
+				return []account{rootAccount, {name: "toor", home: "/home/toor", root: true}, user(t.TempDir())}, nil
+			}
 
-	if err := apply("PermitRootLogin yes\n"); err != nil {
-		t.Errorf("%s can log in with its key, but Apply = %v", name, err)
+			_, err := tc.build(path, fakeSSHD(path), fakeSSHDFor(path), noReload, accounts).Apply(noRecord)
+			if tc.refusal == "" {
+				if err != nil {
+					t.Errorf("%s can log in with its key, but Apply = %v", name, err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "refusing") || !strings.Contains(err.Error(), tc.refusal) {
+				t.Errorf("Apply = %v, want a refusal naming %q", err, tc.refusal)
+			}
+			assertContent(t, path, original)
+		})
 	}
-	if err := apply("PermitRootLogin no\n"); err == nil || !strings.Contains(err.Error(), "refusing") {
-		t.Errorf("Apply = %v, want a refusal", err)
+}
+
+// One account that cannot use its key does not hide another that can.
+func TestSSHLockoutGuardLooksAtEveryAccount(t *testing.T) {
+	boom := errors.New("boom")
+	const keysOff = "pubkeyauthentication no\n"
+	for _, tc := range []struct {
+		name         string
+		alice, carol string // their config, or "" when sshd cannot answer
+		refusal      string
+	}{
+		{"the first is blocked", keysOff, defaultKeyLogin, ""},
+		{"the second is blocked", defaultKeyLogin, keysOff, ""},
+		{"sshd cannot answer for the first", "", defaultKeyLogin, ""},
+		{"both are blocked", keysOff, keysOff, "PubkeyAuthentication"},
+		{"sshd cannot answer for either", "", "", "boom"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			accounts := make([]account, 0, 2)
+			for _, name := range []string{"alice", "carol"} {
+				home := filepath.Join(dir, name)
+				if err := os.MkdirAll(filepath.Join(home, ".ssh"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				seedFile(t, filepath.Join(home, ".ssh", "authorized_keys"), usableKey)
+				accounts = append(accounts, account{name: name, home: home, root: false})
+			}
+			path := filepath.Join(dir, "sshd_config")
+			seedFile(t, path, "Port 22\n")
+			forUser := func(user string) (string, error) {
+				config := map[string]string{"alice": tc.alice, "carol": tc.carol}[user]
+				if config == "" {
+					return "", boom
+				}
+				return config, nil
+			}
+
+			_, err := sshPasswordAuthFixWith(path, fakeSSHD(path), forUser, noReload, func() ([]account, error) { return accounts, nil }).Apply(noRecord)
+			if tc.refusal == "" && err != nil {
+				t.Errorf("Apply = %v, want it to apply", err)
+			}
+			if tc.refusal != "" && (err == nil || !strings.Contains(err.Error(), "refusing") || !strings.Contains(err.Error(), tc.refusal)) {
+				t.Errorf("Apply = %v, want a refusal naming %q", err, tc.refusal)
+			}
+		})
 	}
 }

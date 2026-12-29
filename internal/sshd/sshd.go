@@ -26,6 +26,29 @@ func EffectiveConfig(ctx context.Context) (string, error) {
 	return string(out), nil
 }
 
+// EffectiveConfigFor returns the config sshd uses for user, in the form
+// EffectiveConfig gives. Match User and Match Group blocks are applied. A block
+// that depends on the address of the client is applied as for an unknown one.
+// An empty configPath means sshd's own default. Needs root.
+func EffectiveConfigFor(ctx context.Context, configPath, user string) (string, error) {
+	out, err := binpath.Output(ctx, "sshd", userArgs(configPath, user)...)
+	if err != nil {
+		return "", fmt.Errorf("running sshd -T for %s: %w", user, err)
+	}
+	return string(out), nil
+}
+
+// userArgs returns the arguments that make sshd print its config for user. The
+// address is reserved for documentation (RFC 5737): with a loopback address an
+// exception for the host itself would count for everyone. Pure — no I/O.
+func userArgs(configPath, user string) []string {
+	args := []string{"-T", "-C", "user=" + user + ",host=192.0.2.1,addr=192.0.2.1"}
+	if configPath != "" {
+		args = append(args, "-f", configPath)
+	}
+	return args
+}
+
 // Value returns the value of keyword in effective, the output of `sshd -T`, or
 // found=false when it is not listed. Pure — no I/O.
 func Value(effective, keyword string) (value string, found bool) {
