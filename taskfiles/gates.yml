@@ -39,3 +39,8 @@ tasks:
     desc: Fail if markdown prose uses arrow notation (ASCII, unicode, or HTML entity)
     cmds:
       - bash scripts/check-arrow-notation.sh
+
+  check-adr-ids:
+    desc: Fail if two decision records under docs/adr share an id
+    cmds:
+      - bash scripts/check-adr-ids.sh
